@@ -1,7 +1,7 @@
 --[[
     GrowBlox Standalone — Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Fix: scan via getconnections (cepat) + getgc fallback, minimize/close, scroll manual
+    Fix: getconnections scan dulu + getgc fallback, minimize/close, status di title
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -135,11 +135,10 @@ local function isStateHolder(v)
     return ok and type(s) == "table" and type(s.x) == "number" and type(s.y) == "number"
 end
 
--- Scan via getconnections dulu (cepat), getgc cadangan
 local function findRefs(deep)
     if not getgc then return false, "getgc tidak ada" end
 
-    -- 1) Cari World & Inv lewat upvalue fungsi yang connected ke RunService
+    -- 1) getconnections scan (cepat)
     if (not Refs.World or not Refs.Inv) and getconnections then
         local queue, seen, n = {}, {}, 0
         for _, name in ipairs({ "RenderStepped", "Heartbeat", "Stepped" }) do
@@ -173,8 +172,8 @@ local function findRefs(deep)
         end
     end
 
-    -- 2) Fallback getgc penuh
-    if not (Refs.World and Refs.Inv) then
+    -- 2) getgc fallback
+    if not (Refs.World and Refs.Inv and Refs.State and Refs.Punch) then
         local okGc, gc = pcall(getgc, true)
         if okGc and type(gc) == "table" then
             local lim = deep and #gc or math.min(#gc, 25000)
@@ -198,7 +197,7 @@ local function findRefs(deep)
         end
     end
 
-    -- 3) Cari Drops dari World.dropList / dropTaken kalau belum
+    -- 3) Drops dari World.dropList / dropTaken
     if not Refs.Drops and Refs.World then
         local dl = rawget(Refs.World, "dropList")
         if type(dl) == "function" then
@@ -209,23 +208,6 @@ local function findRefs(deep)
         if type(wd) == "function" then
             for _, u in pairs(getUpvalues(wd)) do
                 if not Refs.Drops and isDropList(u) then Refs.Drops = u end
-            end
-        end
-    end
-
-    -- 4) Scan getgc khusus State & Punch kalau belum
-    if not Refs.State or not Refs.Punch then
-        local okGc, gc = pcall(getgc, true)
-        if okGc and type(gc) == "table" then
-            for i = 1, #gc do
-                local v = gc[i]
-                if type(v) == "table" and not Refs.State then
-                    local ok, isS = pcall(isStateHolder, v)
-                    if ok and isS then Refs.State = rawget(v, "state") end
-                elseif type(v) == "function" and not Refs.Punch and isPunchFn(v) then
-                    Refs.Punch = v
-                end
-                if Refs.State and Refs.Punch then break end
             end
         end
     end
@@ -540,16 +522,12 @@ local function dirtTick()
     Dirt.Running = false
 end
 
--- ============================================================
--- GUI
--- ============================================================
 local ScreenGui, Main, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
 
 local function buildGui()
     local ok, err = pcall(function()
         local pg = LocalPlayer:WaitForChild("PlayerGui", 5)
         if not pg then error("PlayerGui tidak ada") end
-
         ScreenGui = Instance.new("ScreenGui")
         ScreenGui.Name = "GrowBloxNative_" .. tostring(os.clock())
         ScreenGui.ResetOnSpawn = false
@@ -622,7 +600,6 @@ local function buildGui()
             Main.Visible = true; MinFloat.Visible = false
         end)
 
-        -- Status di bawah title bar, bukan di dalam scroll
         statusLabel = Instance.new("TextLabel")
         statusLabel.Size = UDim2.new(1, -16, 0, 24)
         statusLabel.Position = UDim2.new(0, 8, 0, 42)
