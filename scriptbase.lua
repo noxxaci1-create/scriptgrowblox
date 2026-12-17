@@ -1,6 +1,7 @@
 --[[
     GrowBlox Standalone — Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
+    Fix: scan getgc luas + fallback getconnections, tombol minimize (-) & close (X)
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -61,6 +62,45 @@ local function loadGameModules()
 end
 
 local getconsts = (debug and debug.getconstants) or getconstants
+local getups = (debug and debug.getupvalues) or getupvalues
+
+local function getUpvalues(fn)
+    if debug and debug.getupvalues then
+        local ok, ups = pcall(debug.getupvalues, fn)
+        if ok and type(ups) == "table" then return ups end
+    end
+    local out = {}
+    local gu = (debug and debug.getupvalue) or getupvalue
+    if gu then
+        for i = 1, 80 do
+            local ok, v = pcall(gu, fn, i)
+            if not ok then break end
+            out[i] = v
+        end
+    end
+    return out
+end
+
+local function isWorldTable(v)
+    return type(v) == "table"
+        and type(rawget(v, "fg")) == "table"
+        and type(rawget(v, "bg")) == "table"
+        and type(rawget(v, "w")) == "number"
+        and type(rawget(v, "h")) == "number"
+end
+
+local function isInvTable(v)
+    return type(v) == "table"
+        and type(rawget(v, "slots")) == "table"
+        and rawget(v, "capacity") ~= nil
+end
+
+local function isDropList(t)
+    if type(t) ~= "table" or t == Refs.World then return false end
+    local first = rawget(t, 1)
+    if first == nil then return next(t) == nil end
+    return type(first) == "table" and rawget(first, "uid") ~= nil and rawget(first, "frame") ~= nil
+end
 
 local function isSetTileFn(fn)
     if not getconsts then return false end
@@ -96,56 +136,82 @@ local function isStateHolder(v)
     return ok and type(s) == "table" and type(s.x) == "number" and type(s.y) == "number"
 end
 
+-- Scan cepat lewat getconnections (upvalue fungsi game) + getgc penuh
 local function findRefs(deep)
-    Refs.World, Refs.Inv, Refs.SetTile, Refs.State, Refs.Punch, Refs.Drops = nil, nil, nil, nil, nil, nil
-    Refs.Ready = false
-    if not getgc then return false, "getgc tidak ada" end
-    local okGc, gc = pcall(getgc, true)
-    if not okGc or type(gc) ~= "table" then return false, "getgc gagal" end
-    local limit = math.min(#gc, deep and 10000 or 5000)
-    for i = 1, limit do
-        local v = gc[i]
-        local tv = type(v)
-        if tv == "table" then
-            if not Refs.World then
-                local ok, isW = pcall(function()
-                    return type(rawget(v, "fg")) == "table" and type(rawget(v, "bg")) == "table"
-                        and type(rawget(v, "w")) == "number" and type(rawget(v, "h")) == "number"
-                end)
-                if ok and isW then Refs.World = v end
-            end
-            if not Refs.Inv then
-                local ok, isI = pcall(function()
-                    return type(rawget(v, "slots")) == "table" and rawget(v, "capacity") ~= nil
-                        and type(rawget(v, "count")) == "function"
-                end)
-                if ok and isI then Refs.Inv = v end
-            end
-            if not Refs.State then
-                local ok, isS = pcall(isStateHolder, v)
-                if ok and isS then Refs.State = rawget(v, "state") end
-            end
-            if not Refs.Drops then
-                local e = rawget(v, 1)
-                if type(e) == "table" and rawget(e, "uid") ~= nil and rawget(e, "frame") ~= nil then
-                    Refs.Drops = v
+    if not Refs.World then
+        local okGc, gc = pcall(getgc, true)
+        if okGc and type(gc) == "table" then
+            local lim = deep and #gc or math.min(#gc, 25000)
+            for i = 1, lim do
+                local v = gc[i]
+                if type(v) == "table" then
+                    if not Refs.World and isWorldTable(v) then Refs.World = v end
+                    if not Refs.Inv and isInvTable(v) then Refs.Inv = v end
+                    if not Refs.Drops and isDropList(v) then Refs.Drops = v end
+                    if not Refs.State then
+                        local ok, isS = pcall(isStateHolder, v)
+                        if ok and isS then Refs.State = rawget(v, "state") end
+                    end
+                    if Refs.World and Refs.Inv and Refs.Drops and Refs.State then break end
+                elseif type(v) == "function" and (not Refs.SetTile or not Refs.Punch) then
+                    if not Refs.SetTile and isSetTileFn(v) then Refs.SetTile = v
+                    elseif not Refs.Punch and isPunchFn(v) then Refs.Punch = v end
                 end
             end
-        elseif tv == "function" and (not Refs.SetTile or not Refs.Punch) then
-            if not Refs.SetTile and isSetTileFn(v) then Refs.SetTile = v
-            elseif not Refs.Punch and isPunchFn(v) then Refs.Punch = v end
         end
-        if Refs.World and Refs.Inv and Refs.SetTile and Refs.State and Refs.Punch then break end
     end
+
+    -- Fallback 1: upvalue fungsi World.dropList / dropTaken
     if not Refs.Drops and Refs.World then
         local dl = rawget(Refs.World, "dropList")
         if type(dl) == "function" then
             local ok, list = pcall(dl)
-            if ok and type(list) == "table" then Refs.Drops = list end
+            if ok and isDropList(list) then Refs.Drops = list end
+        end
+        local wd = rawget(Refs.World, "dropTaken")
+        if type(wd) == "function" then
+            for _, u in pairs(getUpvalues(wd)) do
+                if not Refs.Drops and isDropList(u) then Refs.Drops = u end
+            end
         end
     end
+
+    -- Fallback 2: upvalue fungsi RenderStepped / Heartbeat (tanpa getgc)
+    if (not Refs.Inv or not Refs.World) and getconnections then
+        local queue, seen, n = {}, {}, 0
+        for _, name in ipairs({ "RenderStepped", "Heartbeat", "Stepped" }) do
+            local okS, sig = pcall(function() return RunService[name] end)
+            if okS and sig then
+                local okC, conns = pcall(getconnections, sig)
+                if okC and type(conns) == "table" then
+                    for _, c in ipairs(conns) do
+                        local okF, fn = pcall(function() return c.Function end)
+                        if okF and type(fn) == "function" then queue[#queue + 1] = fn end
+                    end
+                end
+            end
+        end
+        local i = 1
+        while i <= #queue and n < 600 and not (Refs.World and Refs.Inv) do
+            local fn = queue[i]; i += 1
+            if not seen[fn] then
+                seen[fn] = true; n += 1
+                for _, u in pairs(getUpvalues(fn)) do
+                    local tu = type(u)
+                    if tu == "table" then
+                        if not Refs.World and isWorldTable(u) then Refs.World = u end
+                        if not Refs.Inv and isInvTable(u) then Refs.Inv = u end
+                    elseif tu == "function" and not seen[u] then
+                        queue[#queue + 1] = u
+                    end
+                end
+            end
+        end
+    end
+
     Refs.Ready = Refs.World ~= nil
-    return Refs.Ready, (Refs.World == nil) and "World tidak ketemu" or nil
+    if Refs.Ready then return true end
+    return false, "World tidak ketemu"
 end
 
 local function itemName(id)
@@ -453,12 +519,16 @@ local function dirtTick()
     Dirt.Running = false
 end
 
-local ScreenGui, statusLabel, FarmBlockDD, DirtBlockDD, Main
+-- ============================================================
+-- GUI: bisa minimize jadi tombol kecil, bisa close
+-- ============================================================
+local ScreenGui, Main, MinBtn, statusLabel, FarmBlockDD, DirtBlockDD
 
 local function buildGui()
     local ok, err = pcall(function()
         local pg = LocalPlayer:WaitForChild("PlayerGui", 5)
         if not pg then error("PlayerGui tidak ada") end
+
         ScreenGui = Instance.new("ScreenGui")
         ScreenGui.Name = "GrowBloxNative_" .. tostring(os.clock())
         ScreenGui.ResetOnSpawn = false
@@ -466,8 +536,8 @@ local function buildGui()
         ScreenGui.Parent = pg
 
         Main = Instance.new("Frame")
-        Main.Size = UDim2.new(0, 420, 0, 520)
-        Main.Position = UDim2.new(0.5, -210, 0.5, -260)
+        Main.Size = UDim2.new(0, 420, 0, 500)
+        Main.Position = UDim2.new(0.5, -210, 0.5, -250)
         Main.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
         Main.BorderSizePixel = 0
         Main.Active = true
@@ -476,21 +546,31 @@ local function buildGui()
         local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = Main
 
         local titleBar = Instance.new("Frame")
-        titleBar.Size = UDim2.new(1, 0, 0, 36)
+        titleBar.Size = UDim2.new(1, 0, 0, 38)
         titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
         titleBar.BorderSizePixel = 0
         titleBar.Parent = Main
         local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 10); tc.Parent = titleBar
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -40, 1, 0); title.Position = UDim2.new(0, 12, 0, 0)
-        title.BackgroundTransparency = 1; title.Text = "GrowBlox Native — Vero"
+        title.Size = UDim2.new(1, -90, 1, 0); title.Position = UDim2.new(0, 12, 0, 0)
+        title.BackgroundTransparency = 1; title.Text = "GrowBlox — Vero"
         title.TextColor3 = Color3.fromRGB(255, 200, 80)
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Font = Enum.Font.GothamBold; title.TextSize = 15; title.Parent = titleBar
 
+        -- Tombol minimize (-)
+        MinBtn = Instance.new("TextButton")
+        MinBtn.Size = UDim2.new(0, 28, 0, 28); MinBtn.Position = UDim2.new(1, -66, 0, 5)
+        MinBtn.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
+        MinBtn.Text = "—"; MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        MinBtn.Font = Enum.Font.GothamBold; MinBtn.TextSize = 16; MinBtn.BorderSizePixel = 0
+        MinBtn.Parent = titleBar
+        local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = MinBtn
+
+        -- Tombol close (X)
         local closeBtn = Instance.new("TextButton")
-        closeBtn.Size = UDim2.new(0, 28, 0, 28); closeBtn.Position = UDim2.new(1, -34, 0, 4)
+        closeBtn.Size = UDim2.new(0, 28, 0, 28); closeBtn.Position = UDim2.new(1, -34, 0, 5)
         closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
         closeBtn.Text = "X"; closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
         closeBtn.Font = Enum.Font.GothamBold; closeBtn.TextSize = 14; closeBtn.BorderSizePixel = 0
@@ -501,11 +581,39 @@ local function buildGui()
             ScreenGui:Destroy()
         end)
 
+        -- Bola kecil saat minimize
+        local MinFloat = Instance.new("TextButton")
+        MinFloat.Name = "MinFloat"
+        MinFloat.Size = UDim2.new(0, 52, 0, 52)
+        MinFloat.Position = UDim2.new(0, 16, 0.5, -26)
+        MinFloat.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
+        MinFloat.Text = "GB"
+        MinFloat.TextColor3 = Color3.fromRGB(255, 200, 80)
+        MinFloat.Font = Enum.Font.GothamBold
+        MinFloat.TextSize = 18
+        MinFloat.BorderSizePixel = 0
+        MinFloat.Active = true
+        MinFloat.Draggable = true
+        MinFloat.Parent = ScreenGui
+        MinFloat.Visible = false
+        local mfc = Instance.new("UICorner"); mfc.CornerRadius = UDim.new(1, 0); mfc.Parent = MinFloat
+
+        MinBtn.MouseButton1Click:Connect(function()
+            Main.Visible = false
+            MinFloat.Visible = true
+        end)
+        MinFloat.MouseButton1Click:Connect(function()
+            Main.Visible = true
+            MinFloat.Visible = false
+        end)
+
         local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, -16, 1, -48); scroll.Position = UDim2.new(0, 8, 0, 40)
+        scroll.Size = UDim2.new(1, -16, 1, -46); scroll.Position = UDim2.new(0, 8, 0, 42)
         scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 4; scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y; scroll.Parent = Main
+        scroll.ScrollBarThickness = 5
+        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        scroll.Parent = Main
 
         local list = Instance.new("UIListLayout")
         list.Padding = UDim.new(0, 6); list.SortOrder = Enum.SortOrder.LayoutOrder; list.Parent = scroll
@@ -513,7 +621,9 @@ local function buildGui()
         local yOff = 0
         local function addRow(inst, height)
             inst.Size = UDim2.new(1, -8, 0, height or 32)
-            inst.LayoutOrder = yOff; yOff += 1; inst.Parent = scroll; return inst
+            inst.LayoutOrder = yOff; yOff += 1; inst.Parent = scroll
+            scroll.CanvasSize = UDim2.new(0, 0, 0, yOff * 46)
+            return inst
         end
         local function addLabel(text, color)
             local l = Instance.new("TextLabel")
@@ -648,6 +758,8 @@ local function buildGui()
             end
         end)
         addButton("Refresh Daftar Block", Color3.fromRGB(80, 90, 140), function()
+            loadGameModules()
+            if not Refs.Inv then findRefs(false) end
             local ids = placeableIds()
             if #ids == 0 then statusLabel.Text = "Inventori kosong / belum kebaca"; return end
             local labels = {}
@@ -666,7 +778,7 @@ local function buildGui()
         addDropdown("Mode", { "Place + Break", "Place saja", "Break saja" }, function(opt) State.Mode = opt end)
         addToggle("Auto Farm", false, function(v)
             State.Running = v
-            if v and not Refs.World then findRefs() end
+            if v and not Refs.World then findRefs(false) end
             if v and not State.SelectedId then
                 statusLabel.Text = "Pilih block dulu!"
                 State.Running = false
@@ -690,7 +802,7 @@ local function buildGui()
         addLabel("— AUTO CLEAR WORLD —")
         addToggle("Clear World", false, function(v)
             Clear.Running = v
-            if v and not Refs.World then findRefs() end
+            if v and not Refs.World then findRefs(false) end
         end)
         addToggle("Ikut pecah background", true, function(v) Clear.IncludeBg = v end)
         addSlider("Radius Clear (tile)", 4, 20, Clear.Radius, function(v) Clear.Radius = v end)
@@ -704,7 +816,7 @@ local function buildGui()
         addSlider("Jarak Antar Baris", 2, 4, Dirt.RowGap, function(v) Dirt.RowGap = v end)
         addToggle("Bangun Dirt Farm", false, function(v)
             Dirt.Running = v
-            if v and not Refs.World then findRefs() end
+            if v and not Refs.World then findRefs(false) end
         end)
 
         addLabel("— STATUS —")
@@ -722,17 +834,12 @@ local function buildGui()
             end
         end)
     end)
-    if not ok then
-        warn("[GrowBlox] buildGui error: " .. tostring(err))
-    end
+    if not ok then warn("[GrowBlox] buildGui error: " .. tostring(err)) end
     return ok
 end
 
 if not buildGui() then
-    task.spawn(function()
-        task.wait(1)
-        buildGui()
-    end)
+    task.spawn(function() task.wait(1); buildGui() end)
 end
 
 loadGameModules()
