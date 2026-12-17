@@ -1,7 +1,7 @@
 --[[
-    GrowBlox Standalone — Native GUI
+    GrowBlox Standalone — Compact Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Fix: getconnections scan dulu + getgc fallback, minimize/close, status di title
+    GUI 320x380, bisa di-drag, tombol minimize & close
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -137,8 +137,6 @@ end
 
 local function findRefs(deep)
     if not getgc then return false, "getgc tidak ada" end
-
-    -- 1) getconnections scan (cepat)
     if (not Refs.World or not Refs.Inv) and getconnections then
         local queue, seen, n = {}, {}, 0
         for _, name in ipairs({ "RenderStepped", "Heartbeat", "Stepped" }) do
@@ -171,8 +169,6 @@ local function findRefs(deep)
             end
         end
     end
-
-    -- 2) getgc fallback
     if not (Refs.World and Refs.Inv and Refs.State and Refs.Punch) then
         local okGc, gc = pcall(getgc, true)
         if okGc and type(gc) == "table" then
@@ -196,8 +192,6 @@ local function findRefs(deep)
             end
         end
     end
-
-    -- 3) Drops dari World.dropList / dropTaken
     if not Refs.Drops and Refs.World then
         local dl = rawget(Refs.World, "dropList")
         if type(dl) == "function" then
@@ -211,7 +205,6 @@ local function findRefs(deep)
             end
         end
     end
-
     Refs.Ready = Refs.World ~= nil
     if Refs.Ready then return true end
     return false, "World tidak ketemu"
@@ -522,73 +515,105 @@ local function dirtTick()
     Dirt.Running = false
 end
 
-local ScreenGui, Main, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
+-- ============================================================
+-- GUI KOMPAK: 300x360, bisa di-drag, minimize & close
+-- ============================================================
+local ScreenGui, Main, MinBtn, CloseBtn, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
+local dragging, dragStart, startPos
+
+local function makeDraggable(frame, handle)
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
 
 local function buildGui()
     local ok, err = pcall(function()
         local pg = LocalPlayer:WaitForChild("PlayerGui", 5)
         if not pg then error("PlayerGui tidak ada") end
+
         ScreenGui = Instance.new("ScreenGui")
         ScreenGui.Name = "GrowBloxNative_" .. tostring(os.clock())
         ScreenGui.ResetOnSpawn = false
         ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
         ScreenGui.Parent = pg
 
+        -- Frame utama kecil 300x360
         Main = Instance.new("Frame")
-        Main.Size = UDim2.new(0, 420, 0, 500)
-        Main.Position = UDim2.new(0.5, -210, 0.5, -250)
+        Main.Size = UDim2.new(0, 300, 0, 360)
+        Main.Position = UDim2.new(0, 16, 0, 90)
         Main.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
         Main.BorderSizePixel = 0
         Main.Active = true
-        Main.Draggable = true
         Main.Parent = ScreenGui
         local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = Main
 
+        -- Title bar (handle drag)
         local titleBar = Instance.new("Frame")
-        titleBar.Size = UDim2.new(1, 0, 0, 38)
+        titleBar.Size = UDim2.new(1, 0, 0, 34)
         titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
         titleBar.BorderSizePixel = 0
         titleBar.Parent = Main
         local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 10); tc.Parent = titleBar
 
         local title = Instance.new("TextLabel")
-        title.Size = UDim2.new(1, -90, 1, 0); title.Position = UDim2.new(0, 12, 0, 0)
+        title.Size = UDim2.new(1, -70, 1, 0); title.Position = UDim2.new(0, 8, 0, 0)
         title.BackgroundTransparency = 1; title.Text = "GrowBlox — Vero"
         title.TextColor3 = Color3.fromRGB(255, 200, 80)
         title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Font = Enum.Font.GothamBold; title.TextSize = 15; title.Parent = titleBar
+        title.Font = Enum.Font.GothamBold; title.TextSize = 13; title.Parent = titleBar
 
-        local MinBtn = Instance.new("TextButton")
-        MinBtn.Size = UDim2.new(0, 28, 0, 28); MinBtn.Position = UDim2.new(1, -66, 0, 5)
+        -- Tombol minimize "—"
+        MinBtn = Instance.new("TextButton")
+        MinBtn.Size = UDim2.new(0, 24, 0, 24); MinBtn.Position = UDim2.new(1, -58, 0, 5)
         MinBtn.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
         MinBtn.Text = "—"; MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        MinBtn.Font = Enum.Font.GothamBold; MinBtn.TextSize = 16; MinBtn.BorderSizePixel = 0
+        MinBtn.Font = Enum.Font.GothamBold; MinBtn.TextSize = 14; MinBtn.BorderSizePixel = 0
         MinBtn.Parent = titleBar
-        local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = MinBtn
+        local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 5); mc.Parent = MinBtn
 
-        local closeBtn = Instance.new("TextButton")
-        closeBtn.Size = UDim2.new(0, 28, 0, 28); closeBtn.Position = UDim2.new(1, -34, 0, 5)
-        closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-        closeBtn.Text = "X"; closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        closeBtn.Font = Enum.Font.GothamBold; closeBtn.TextSize = 14; closeBtn.BorderSizePixel = 0
-        closeBtn.Parent = titleBar
-        local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 6); cc.Parent = closeBtn
-        closeBtn.MouseButton1Click:Connect(function()
+        -- Tombol close "X"
+        CloseBtn = Instance.new("TextButton")
+        CloseBtn.Size = UDim2.new(0, 24, 0, 24); CloseBtn.Position = UDim2.new(1, -30, 0, 5)
+        CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
+        CloseBtn.Text = "X"; CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        CloseBtn.Font = Enum.Font.GothamBold; CloseBtn.TextSize = 12; CloseBtn.BorderSizePixel = 0
+        CloseBtn.Parent = titleBar
+        local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 5); cc.Parent = CloseBtn
+        CloseBtn.MouseButton1Click:Connect(function()
             if Session.Cleanup then Session.Cleanup() end
             ScreenGui:Destroy()
         end)
 
+        -- Bola kecil saat minimize (bisa di-drag juga)
         MinFloat = Instance.new("TextButton")
-        MinFloat.Size = UDim2.new(0, 52, 0, 52)
-        MinFloat.Position = UDim2.new(0, 16, 0.5, -26)
+        MinFloat.Size = UDim2.new(0, 44, 0, 44)
+        MinFloat.Position = UDim2.new(0, 16, 0, 90)
         MinFloat.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
         MinFloat.Text = "GB"
         MinFloat.TextColor3 = Color3.fromRGB(255, 200, 80)
         MinFloat.Font = Enum.Font.GothamBold
-        MinFloat.TextSize = 18
+        MinFloat.TextSize = 15
         MinFloat.BorderSizePixel = 0
         MinFloat.Active = true
-        MinFloat.Draggable = true
         MinFloat.Parent = ScreenGui
         MinFloat.Visible = false
         local mfc = Instance.new("UICorner"); mfc.CornerRadius = UDim.new(1, 0); mfc.Parent = MinFloat
@@ -600,71 +625,76 @@ local function buildGui()
             Main.Visible = true; MinFloat.Visible = false
         end)
 
+        -- Drag lewat titleBar & MinFloat
+        makeDraggable(Main, titleBar)
+        makeDraggable(MinFloat, MinFloat)
+
+        -- Status label di bawah title bar
         statusLabel = Instance.new("TextLabel")
-        statusLabel.Size = UDim2.new(1, -16, 0, 24)
-        statusLabel.Position = UDim2.new(0, 8, 0, 42)
+        statusLabel.Size = UDim2.new(1, -12, 0, 20)
+        statusLabel.Position = UDim2.new(0, 6, 0, 38)
         statusLabel.BackgroundColor3 = Color3.fromRGB(26, 26, 38)
         statusLabel.BorderSizePixel = 0
         statusLabel.Text = "Idle — menunggu refs..."
         statusLabel.TextColor3 = Color3.fromRGB(200, 200, 220)
         statusLabel.Font = Enum.Font.Gotham
-        statusLabel.TextSize = 11
+        statusLabel.TextSize = 9
         statusLabel.TextXAlignment = Enum.TextXAlignment.Left
         statusLabel.Parent = Main
-        local slc = Instance.new("UICorner"); slc.CornerRadius = UDim.new(0, 6); slc.Parent = statusLabel
+        local slc = Instance.new("UICorner"); slc.CornerRadius = UDim.new(0, 5); slc.Parent = statusLabel
 
+        -- Scroll area
         local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, -16, 1, -74)
-        scroll.Position = UDim2.new(0, 8, 0, 70)
+        scroll.Size = UDim2.new(1, -12, 1, -64)
+        scroll.Position = UDim2.new(0, 6, 0, 62)
         scroll.BackgroundTransparency = 1
         scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 5
+        scroll.ScrollBarThickness = 4
         scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
         scroll.Parent = Main
 
         local list = Instance.new("UIListLayout")
-        list.Padding = UDim.new(0, 6); list.SortOrder = Enum.SortOrder.LayoutOrder; list.Parent = scroll
+        list.Padding = UDim.new(0, 4); list.SortOrder = Enum.SortOrder.LayoutOrder; list.Parent = scroll
 
         local yOff = 0
         local function addRow(inst, height)
-            inst.Size = UDim2.new(1, -8, 0, height or 32)
+            inst.Size = UDim2.new(1, -6, 0, height or 28)
             inst.LayoutOrder = yOff; yOff += 1; inst.Parent = scroll
-            scroll.CanvasSize = UDim2.new(0, 0, 0, yOff * 46)
+            scroll.CanvasSize = UDim2.new(0, 0, 0, yOff * 36)
             return inst
         end
         local function addLabel(text, color)
             local l = Instance.new("TextLabel")
             l.BackgroundTransparency = 1; l.Text = text
             l.TextColor3 = color or Color3.fromRGB(200, 200, 210)
-            l.Font = Enum.Font.GothamBold; l.TextSize = 13
+            l.Font = Enum.Font.GothamBold; l.TextSize = 11
             l.TextXAlignment = Enum.TextXAlignment.Left
-            return addRow(l, 24)
+            return addRow(l, 20)
         end
         local function addButton(text, color, cb)
             local b = Instance.new("TextButton")
             b.BackgroundColor3 = color or Color3.fromRGB(50, 50, 70)
             b.Text = text; b.TextColor3 = Color3.fromRGB(255, 255, 255)
-            b.Font = Enum.Font.Gotham; b.TextSize = 13; b.BorderSizePixel = 0
-            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = b
+            b.Font = Enum.Font.Gotham; b.TextSize = 11; b.BorderSizePixel = 0
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
             b.MouseButton1Click:Connect(function() if cb then pcall(cb) end end)
-            return addRow(b, 34)
+            return addRow(b, 28)
         end
         local function addToggle(text, default, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
-            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = f
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
             local l = Instance.new("TextLabel")
-            l.Size = UDim2.new(1, -60, 1, 0); l.Position = UDim2.new(0, 10, 0, 0)
+            l.Size = UDim2.new(1, -50, 1, 0); l.Position = UDim2.new(0, 8, 0, 0)
             l.BackgroundTransparency = 1; l.Text = text
             l.TextColor3 = Color3.fromRGB(230, 230, 240); l.Font = Enum.Font.Gotham
-            l.TextSize = 13; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
+            l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
             local btn = Instance.new("TextButton")
-            btn.Size = UDim2.new(0, 44, 0, 22); btn.Position = UDim2.new(1, -52, 0.5, -11)
+            btn.Size = UDim2.new(0, 36, 0, 18); btn.Position = UDim2.new(1, -42, 0.5, -9)
             btn.BackgroundColor3 = default and Color3.fromRGB(70, 160, 90) or Color3.fromRGB(70, 70, 90)
             btn.Text = default and "ON" or "OFF"; btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-            btn.Font = Enum.Font.GothamBold; btn.TextSize = 11; btn.BorderSizePixel = 0; btn.Parent = f
-            local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 5); bc.Parent = btn
+            btn.Font = Enum.Font.GothamBold; btn.TextSize = 9; btn.BorderSizePixel = 0; btn.Parent = f
+            local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
             local state = default
             btn.MouseButton1Click:Connect(function()
                 state = not state
@@ -672,31 +702,31 @@ local function buildGui()
                 btn.Text = state and "ON" or "OFF"
                 if cb then pcall(cb, state) end
             end)
-            return addRow(f, 34)
+            return addRow(f, 28)
         end
         local function addSlider(text, min, max, default, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
-            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = f
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
             local l = Instance.new("TextLabel")
-            l.Size = UDim2.new(1, -70, 0, 16); l.Position = UDim2.new(0, 10, 0, 2)
+            l.Size = UDim2.new(1, -60, 0, 14); l.Position = UDim2.new(0, 8, 0, 2)
             l.BackgroundTransparency = 1; l.Text = text
             l.TextColor3 = Color3.fromRGB(230, 230, 240); l.Font = Enum.Font.Gotham
-            l.TextSize = 12; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
+            l.TextSize = 10; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
             local val = Instance.new("TextLabel")
-            val.Size = UDim2.new(0, 50, 0, 16); val.Position = UDim2.new(1, -60, 0, 2)
+            val.Size = UDim2.new(0, 44, 0, 14); val.Position = UDim2.new(1, -50, 0, 2)
             val.BackgroundTransparency = 1; val.Text = tostring(default)
             val.TextColor3 = Color3.fromRGB(255, 200, 80); val.Font = Enum.Font.GothamBold
-            val.TextSize = 12; val.TextXAlignment = Enum.TextXAlignment.Right; val.Parent = f
+            val.TextSize = 10; val.TextXAlignment = Enum.TextXAlignment.Right; val.Parent = f
             local track = Instance.new("Frame")
-            track.Size = UDim2.new(1, -20, 0, 6); track.Position = UDim2.new(0, 10, 0, 22)
+            track.Size = UDim2.new(1, -16, 0, 5); track.Position = UDim2.new(0, 8, 0, 18)
             track.BackgroundColor3 = Color3.fromRGB(60, 60, 80); track.BorderSizePixel = 0; track.Parent = f
             local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 3); tc.Parent = track
             local fill = Instance.new("Frame")
             fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
             fill.BackgroundColor3 = Color3.fromRGB(255, 200, 80); fill.BorderSizePixel = 0; fill.Parent = track
             local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(0, 3); fc.Parent = fill
-            local dragging = false
+            local draggingS = false
             local function update(input)
                 local rel = math.clamp((input.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
                 local v = math.floor(min + (max - min) * rel + 0.5)
@@ -705,35 +735,35 @@ local function buildGui()
             end
             track.InputBegan:Connect(function(input)
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging = true; update(input)
+                    draggingS = true; update(input)
                 end
             end)
             track.InputEnded:Connect(function(input)
                 if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                    dragging = false
+                    draggingS = false
                 end
             end)
             UserInputService.InputChanged:Connect(function(input)
-                if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                if draggingS and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
                     update(input)
                 end
             end)
-            return addRow(f, 40)
+            return addRow(f, 30)
         end
         local function addDropdown(text, values, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
-            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = f
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
             local l = Instance.new("TextLabel")
-            l.Size = UDim2.new(1, -20, 0, 14); l.Position = UDim2.new(0, 10, 0, 2)
+            l.Size = UDim2.new(1, -16, 0, 12); l.Position = UDim2.new(0, 8, 0, 2)
             l.BackgroundTransparency = 1; l.Text = text
             l.TextColor3 = Color3.fromRGB(200, 200, 210); l.Font = Enum.Font.Gotham
-            l.TextSize = 11; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
+            l.TextSize = 9; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = f
             local btn = Instance.new("TextButton")
-            btn.Size = UDim2.new(1, -20, 0, 22); btn.Position = UDim2.new(0, 10, 0, 18)
+            btn.Size = UDim2.new(1, -16, 0, 18); btn.Position = UDim2.new(0, 8, 0, 14)
             btn.BackgroundColor3 = Color3.fromRGB(50, 50, 70); btn.Text = values[1] or "-"
             btn.TextColor3 = Color3.fromRGB(255, 255, 255); btn.Font = Enum.Font.Gotham
-            btn.TextSize = 12; btn.BorderSizePixel = 0; btn.Parent = f
+            btn.TextSize = 10; btn.BorderSizePixel = 0; btn.Parent = f
             local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
             local currentIndex = 1
             local currentValues = values
@@ -749,16 +779,15 @@ local function buildGui()
                 btn.Text = currentValues[1] or "-"
                 if cb then pcall(cb, currentValues[1]) end
             end
-            return addRow(f, 44)
+            return addRow(f, 36)
         end
 
-        addLabel("— SETUP —")
         addButton("Hubungkan ke Game (Scan getgc)", Color3.fromRGB(70, 120, 180), function()
             loadGameModules()
             local ok, err = findRefs(true)
             if ok then
-                statusLabel.Text = "Terhubung: World OK | Inv " .. (Refs.Inv and "OK" or "NO")
-                    .. " | Punch " .. (Refs.Punch and "OK" or "NO") .. " | Drops " .. (Refs.Drops and "OK" or "NO")
+                statusLabel.Text = "OK: W|I|P|D " .. (Refs.World and "✓" or "x") .. (Refs.Inv and "✓" or "x")
+                    .. (Refs.Punch and "✓" or "x") .. (Refs.Drops and "✓" or "x")
             else
                 statusLabel.Text = "Gagal: " .. tostring(err or "World tidak ketemu")
             end
@@ -767,13 +796,13 @@ local function buildGui()
             loadGameModules()
             if not Refs.Inv then findRefs(false) end
             local ids = placeableIds()
-            if #ids == 0 then statusLabel.Text = "Inventori kosong / belum kebaca"; return end
+            if #ids == 0 then statusLabel.Text = "Inventori kosong"; return end
             local labels = {}
             for _, id in ipairs(ids) do labels[#labels + 1] = string.format("%s [%d]", itemName(id), id) end
             if FarmBlockDD and FarmBlockDD.Refresh then FarmBlockDD.Refresh(labels) end
             if DirtBlockDD and DirtBlockDD.Refresh then DirtBlockDD.Refresh(labels) end
             State.SelectedId = ids[1]; Dirt.BlockId = ids[1]
-            statusLabel.Text = "Block list: " .. #labels .. " item"
+            statusLabel.Text = "Block: " .. #labels .. " item"
         end)
 
         addLabel("— AUTO FARM —")
@@ -798,7 +827,7 @@ local function buildGui()
             for dx = -2, 2 do
                 for dy = -2, 2 do State.Offsets[dx .. "," .. dy] = true end
             end
-            statusLabel.Text = "Grid 5x5 aktif (25 tile)"
+            statusLabel.Text = "Grid 5x5 aktif"
         end)
         addButton("Clear Grid", Color3.fromRGB(140, 80, 80), function()
             State.Offsets = {}
@@ -828,11 +857,12 @@ local function buildGui()
         task.spawn(function()
             while alive() and statusLabel and statusLabel.Parent do
                 task.wait(0.5)
-                if statusLabel.Text:sub(1, 7) ~= "Idle" and statusLabel.Text:sub(1, 9) ~= "Terhubung" and statusLabel.Text:sub(1, 5) ~= "Gagal" then
+                if statusLabel.Text:sub(1, 2) ~= "Id" and statusLabel.Text:sub(1, 2) ~= "OK"
+                    and statusLabel.Text:sub(1, 5) ~= "Gagal" and statusLabel.Text:sub(1, 5) ~= "Block" then
                     local parts = {}
-                    if State.Running then parts[#parts + 1] = "Farm ON" end
-                    if Clear.Running then parts[#parts + 1] = "Clear ON" end
-                    if Dirt.Running then parts[#parts + 1] = "Dirt ON" end
+                    if State.Running then parts[#parts + 1] = "Farm" end
+                    if Clear.Running then parts[#parts + 1] = "Clear" end
+                    if Dirt.Running then parts[#parts + 1] = "Dirt" end
                     if #parts == 0 then parts[#parts + 1] = "Idle" end
                     parts[#parts + 1] = "P:" .. State.Placed .. " B:" .. State.Broken .. " C:" .. State.Collected
                     statusLabel.Text = table.concat(parts, " ")
