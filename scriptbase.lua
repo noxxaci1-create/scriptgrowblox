@@ -1,7 +1,7 @@
 --[[
-    GrowBlox Standalone — Compact Native GUI
+    GrowBlox Standalone — Compact Tab GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    GUI 320x380, bisa di-drag, tombol minimize & close
+    Tab-based (no scroll bug), 300x320, drag, minimize, close
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -81,19 +81,12 @@ local function getUpvalues(fn)
 end
 
 local function isWorldTable(v)
-    return type(v) == "table"
-        and type(rawget(v, "fg")) == "table"
-        and type(rawget(v, "bg")) == "table"
-        and type(rawget(v, "w")) == "number"
-        and type(rawget(v, "h")) == "number"
+    return type(v) == "table" and type(rawget(v, "fg")) == "table" and type(rawget(v, "bg")) == "table"
+        and type(rawget(v, "w")) == "number" and type(rawget(v, "h")) == "number"
 end
-
 local function isInvTable(v)
-    return type(v) == "table"
-        and type(rawget(v, "slots")) == "table"
-        and rawget(v, "capacity") ~= nil
+    return type(v) == "table" and type(rawget(v, "slots")) == "table" and rawget(v, "capacity") ~= nil
 end
-
 local function isDropList(t)
     if type(t) ~= "table" or t == Refs.World then return false end
     local first = rawget(t, 1)
@@ -214,13 +207,11 @@ local function itemName(id)
     local it = Refs.ItemDB and Refs.ItemDB[id]
     return (it and it.name) or ("Item #" .. tostring(id))
 end
-
 local function invCount(id)
     if not Refs.Inv then return 0 end
     local ok, n = pcall(function() return Refs.Inv:count(id) end)
     return ok and n or 0
 end
-
 local function isPlaceable(id)
     local it = Refs.ItemDB and Refs.ItemDB[id]
     if not it then return false end
@@ -228,7 +219,6 @@ local function isPlaceable(id)
     if it.lock or it.area then return false end
     return true
 end
-
 local function placeableIds()
     local ids = {}
     if Refs.Inv then
@@ -239,7 +229,6 @@ local function placeableIds()
     table.sort(ids)
     return ids
 end
-
 local function tileAt(layer, x, y)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return nil end
@@ -247,7 +236,6 @@ local function tileAt(layer, x, y)
     local row = grid and grid[y]
     return row and (row[x] or 0) or nil
 end
-
 local function getPlayerTile()
     if Refs.State then
         local ok, s = pcall(Refs.State)
@@ -261,7 +249,6 @@ end
 
 local HitCount = {}
 local PlacedAt = {}
-
 local function sendSetTile(layer, x, y, id)
     if Refs.SetTile then
         local ok = pcall(Refs.SetTile, layer, x, y, id, false, false)
@@ -279,7 +266,6 @@ local function sendSetTile(layer, x, y, id)
     end
     return false
 end
-
 local function canBreak(id)
     if id == 0 then return false end
     local it = Refs.ItemDB and Refs.ItemDB[id]
@@ -288,7 +274,6 @@ local function canBreak(id)
     local h = (it.kind == "seed") and 20 or it.hits
     return h == nil or h > 0
 end
-
 local function tryPlace(x, y)
     local sel = State.SelectedId
     if not sel then return nil end
@@ -306,10 +291,9 @@ local function tryPlace(x, y)
     HitCount[key] = nil
     PlacedAt[key] = os.clock()
     State.Placed += 1
-    State.LastAction = "Place " .. itemName(sel) .. " (" .. x .. "," .. y .. ")"
+    State.LastAction = "Place " .. itemName(sel)
     return "place"
 end
-
 local function tryBreak(x, y, includeBg)
     if includeBg == nil then includeBg = true end
     local key = x .. "," .. y
@@ -331,10 +315,10 @@ local function tryBreak(x, y, includeBg)
         if not ok then State.LastAction = "Error pukul"; return nil end
         if tileAt(layer, x, y) ~= id then
             State.Broken += 1
-            State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
+            State.LastAction = "Break " .. itemName(id)
             return "broke"
         end
-        State.LastAction = "Pukul " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
+        State.LastAction = "Pukul " .. itemName(id)
         return "hit"
     end
     local hc = HitCount[key]
@@ -349,7 +333,7 @@ local function tryBreak(x, y, includeBg)
         sendSetTile(layer, x, y, 0)
         HitCount[key] = nil
         State.Broken += 1
-        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
+        State.LastAction = "Break " .. itemName(id)
         return "broke"
     end
     State.LastAction = "Pukul " .. itemName(id) .. " " .. hc.n .. "/" .. need
@@ -389,7 +373,7 @@ local function takeDrop(d)
         if typeof(d.frame) == "Instance" then pcall(function() d.frame.Visible = true end) end
     end
     State.Collected += taken
-    State.LastAction = "Collect " .. itemName(d.id) .. " x" .. taken
+    State.LastAction = "Collect " .. itemName(d.id)
     return true
 end
 
@@ -417,7 +401,6 @@ local function collectTick()
 end
 
 local MAX_HITS = 20
-
 local function farmTick()
     if not State.Running then return end
     local ptx, pty = getPlayerTile()
@@ -440,7 +423,7 @@ local function farmTick()
             if State.Mode == "Place + Break" or State.Mode == "Place saja" then
                 if fg == 0 then
                     local res = tryPlace(tx, ty)
-                    if res == "habis" then State.Running = false; State.LastAction = "Block habis"; break end
+                    if res == "habis" then State.Running = false; break end
                     task.wait(State.PlaceMs / 1000)
                 end
             end
@@ -516,12 +499,23 @@ local function dirtTick()
 end
 
 -- ============================================================
--- GUI KOMPAK: 300x360, bisa di-drag, minimize & close
+-- GUI TAB-BASED (no scroll)
 -- ============================================================
-local ScreenGui, Main, MinBtn, CloseBtn, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
-local dragging, dragStart, startPos
+local ScreenGui, Main, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
+local Pages = {}
+local TabBtns = {}
+
+local function selectTab(name)
+    for k, p in pairs(Pages) do
+        p.Visible = (k == name)
+    end
+    for k, b in pairs(TabBtns) do
+        b.BackgroundColor3 = (k == name) and Color3.fromRGB(70, 120, 180) or Color3.fromRGB(40, 40, 56)
+    end
+end
 
 local function makeDraggable(frame, handle)
+    local dragging, dragStart, startPos
     handle.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
@@ -556,9 +550,8 @@ local function buildGui()
         ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
         ScreenGui.Parent = pg
 
-        -- Frame utama kecil 300x360
         Main = Instance.new("Frame")
-        Main.Size = UDim2.new(0, 300, 0, 360)
+        Main.Size = UDim2.new(0, 300, 0, 320)
         Main.Position = UDim2.new(0, 16, 0, 90)
         Main.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
         Main.BorderSizePixel = 0
@@ -566,9 +559,9 @@ local function buildGui()
         Main.Parent = ScreenGui
         local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = Main
 
-        -- Title bar (handle drag)
+        -- Title
         local titleBar = Instance.new("Frame")
-        titleBar.Size = UDim2.new(1, 0, 0, 34)
+        titleBar.Size = UDim2.new(1, 0, 0, 32)
         titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
         titleBar.BorderSizePixel = 0
         titleBar.Parent = Main
@@ -579,23 +572,21 @@ local function buildGui()
         title.BackgroundTransparency = 1; title.Text = "GrowBlox — Vero"
         title.TextColor3 = Color3.fromRGB(255, 200, 80)
         title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Font = Enum.Font.GothamBold; title.TextSize = 13; title.Parent = titleBar
+        title.Font = Enum.Font.GothamBold; title.TextSize = 12; title.Parent = titleBar
 
-        -- Tombol minimize "—"
-        MinBtn = Instance.new("TextButton")
-        MinBtn.Size = UDim2.new(0, 24, 0, 24); MinBtn.Position = UDim2.new(1, -58, 0, 5)
+        local MinBtn = Instance.new("TextButton")
+        MinBtn.Size = UDim2.new(0, 22, 0, 22); MinBtn.Position = UDim2.new(1, -54, 0, 5)
         MinBtn.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
         MinBtn.Text = "—"; MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        MinBtn.Font = Enum.Font.GothamBold; MinBtn.TextSize = 14; MinBtn.BorderSizePixel = 0
+        MinBtn.Font = Enum.Font.GothamBold; MinBtn.TextSize = 13; MinBtn.BorderSizePixel = 0
         MinBtn.Parent = titleBar
         local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 5); mc.Parent = MinBtn
 
-        -- Tombol close "X"
-        CloseBtn = Instance.new("TextButton")
-        CloseBtn.Size = UDim2.new(0, 24, 0, 24); CloseBtn.Position = UDim2.new(1, -30, 0, 5)
+        local CloseBtn = Instance.new("TextButton")
+        CloseBtn.Size = UDim2.new(0, 22, 0, 22); CloseBtn.Position = UDim2.new(1, -28, 0, 5)
         CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
         CloseBtn.Text = "X"; CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        CloseBtn.Font = Enum.Font.GothamBold; CloseBtn.TextSize = 12; CloseBtn.BorderSizePixel = 0
+        CloseBtn.Font = Enum.Font.GothamBold; CloseBtn.TextSize = 11; CloseBtn.BorderSizePixel = 0
         CloseBtn.Parent = titleBar
         local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 5); cc.Parent = CloseBtn
         CloseBtn.MouseButton1Click:Connect(function()
@@ -603,7 +594,6 @@ local function buildGui()
             ScreenGui:Destroy()
         end)
 
-        -- Bola kecil saat minimize (bisa di-drag juga)
         MinFloat = Instance.new("TextButton")
         MinFloat.Size = UDim2.new(0, 44, 0, 44)
         MinFloat.Position = UDim2.new(0, 16, 0, 90)
@@ -618,24 +608,19 @@ local function buildGui()
         MinFloat.Visible = false
         local mfc = Instance.new("UICorner"); mfc.CornerRadius = UDim.new(1, 0); mfc.Parent = MinFloat
 
-        MinBtn.MouseButton1Click:Connect(function()
-            Main.Visible = false; MinFloat.Visible = true
-        end)
-        MinFloat.MouseButton1Click:Connect(function()
-            Main.Visible = true; MinFloat.Visible = false
-        end)
+        MinBtn.MouseButton1Click:Connect(function() Main.Visible = false; MinFloat.Visible = true end)
+        MinFloat.MouseButton1Click:Connect(function() Main.Visible = true; MinFloat.Visible = false end)
 
-        -- Drag lewat titleBar & MinFloat
         makeDraggable(Main, titleBar)
         makeDraggable(MinFloat, MinFloat)
 
-        -- Status label di bawah title bar
+        -- Status label
         statusLabel = Instance.new("TextLabel")
         statusLabel.Size = UDim2.new(1, -12, 0, 20)
-        statusLabel.Position = UDim2.new(0, 6, 0, 38)
+        statusLabel.Position = UDim2.new(0, 6, 0, 36)
         statusLabel.BackgroundColor3 = Color3.fromRGB(26, 26, 38)
         statusLabel.BorderSizePixel = 0
-        statusLabel.Text = "Idle — menunggu refs..."
+        statusLabel.Text = "Idle — tekan Hubungkan"
         statusLabel.TextColor3 = Color3.fromRGB(200, 200, 220)
         statusLabel.Font = Enum.Font.Gotham
         statusLabel.TextSize = 9
@@ -643,44 +628,71 @@ local function buildGui()
         statusLabel.Parent = Main
         local slc = Instance.new("UICorner"); slc.CornerRadius = UDim.new(0, 5); slc.Parent = statusLabel
 
-        -- Scroll area
-        local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, -12, 1, -64)
-        scroll.Position = UDim2.new(0, 6, 0, 62)
-        scroll.BackgroundTransparency = 1
-        scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 4
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-        scroll.Parent = Main
+        -- Tab buttons bar (4 tab: Setup, Farm, Clear, Dirt)
+        local tabBar = Instance.new("Frame")
+        tabBar.Size = UDim2.new(1, -12, 0, 24)
+        tabBar.Position = UDim2.new(0, 6, 0, 60)
+        tabBar.BackgroundTransparency = 1
+        tabBar.Parent = Main
+        local tabLayout = Instance.new("UIListLayout")
+        tabLayout.FillDirection = Enum.FillDirection.Horizontal
+        tabLayout.Padding = UDim.new(0, 4)
+        tabLayout.Parent = tabBar
 
-        local list = Instance.new("UIListLayout")
-        list.Padding = UDim.new(0, 4); list.SortOrder = Enum.SortOrder.LayoutOrder; list.Parent = scroll
+        -- Content area (placeholder, each page fill)
+        local content = Instance.new("Frame")
+        content.Size = UDim2.new(1, -12, 1, -90)
+        content.Position = UDim2.new(0, 6, 0, 86)
+        content.BackgroundTransparency = 1
+        content.Parent = Main
 
-        local yOff = 0
-        local function addRow(inst, height)
-            inst.Size = UDim2.new(1, -6, 0, height or 28)
-            inst.LayoutOrder = yOff; yOff += 1; inst.Parent = scroll
-            scroll.CanvasSize = UDim2.new(0, 0, 0, yOff * 36)
+        local function makePage(name)
+            local p = Instance.new("Frame")
+            p.Size = UDim2.new(1, 0, 1, 0)
+            p.BackgroundTransparency = 1
+            p.Visible = false
+            p.Parent = content
+            local l = Instance.new("UIListLayout")
+            l.Padding = UDim.new(0, 4); l.SortOrder = Enum.SortOrder.LayoutOrder
+            l.Parent = p
+            Pages[name] = p
+            return p
+        end
+
+        local function makeTabBtn(name, text, cb)
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.new(0.25, -3, 1, 0)
+            b.BackgroundColor3 = Color3.fromRGB(40, 40, 56)
+            b.Text = text; b.TextColor3 = Color3.fromRGB(255, 255, 255)
+            b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.BorderSizePixel = 0
+            b.Parent = tabBar
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
+            b.MouseButton1Click:Connect(function()
+                selectTab(name)
+                if cb then pcall(cb) end
+            end)
+            TabBtns[name] = b
+        end
+
+        local function addRow(parent, inst, height)
+            inst.Size = UDim2.new(1, 0, 0, height or 28)
+            local n = #parent:GetChildren()
+            inst.LayoutOrder = n
+            inst.Parent = parent
             return inst
         end
-        local function addLabel(text, color)
-            local l = Instance.new("TextLabel")
-            l.BackgroundTransparency = 1; l.Text = text
-            l.TextColor3 = color or Color3.fromRGB(200, 200, 210)
-            l.Font = Enum.Font.GothamBold; l.TextSize = 11
-            l.TextXAlignment = Enum.TextXAlignment.Left
-            return addRow(l, 20)
-        end
-        local function addButton(text, color, cb)
+
+        local function addButton(parent, text, color, cb)
             local b = Instance.new("TextButton")
             b.BackgroundColor3 = color or Color3.fromRGB(50, 50, 70)
             b.Text = text; b.TextColor3 = Color3.fromRGB(255, 255, 255)
             b.Font = Enum.Font.Gotham; b.TextSize = 11; b.BorderSizePixel = 0
             local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
             b.MouseButton1Click:Connect(function() if cb then pcall(cb) end end)
-            return addRow(b, 28)
+            return addRow(parent, b, 28)
         end
-        local function addToggle(text, default, cb)
+
+        local function addToggle(parent, text, default, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
             local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
@@ -702,9 +714,10 @@ local function buildGui()
                 btn.Text = state and "ON" or "OFF"
                 if cb then pcall(cb, state) end
             end)
-            return addRow(f, 28)
+            return addRow(parent, f, 28)
         end
-        local function addSlider(text, min, max, default, cb)
+
+        local function addSlider(parent, text, min, max, default, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
             local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
@@ -748,9 +761,10 @@ local function buildGui()
                     update(input)
                 end
             end)
-            return addRow(f, 30)
+            return addRow(parent, f, 30)
         end
-        local function addDropdown(text, values, cb)
+
+        local function addDropdown(parent, text, values, cb)
             local f = Instance.new("Frame")
             f.BackgroundColor3 = Color3.fromRGB(32, 32, 46); f.BorderSizePixel = 0
             local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = f
@@ -779,10 +793,23 @@ local function buildGui()
                 btn.Text = currentValues[1] or "-"
                 if cb then pcall(cb, currentValues[1]) end
             end
-            return addRow(f, 36)
+            return addRow(parent, f, 36)
         end
 
-        addButton("Hubungkan ke Game (Scan getgc)", Color3.fromRGB(70, 120, 180), function()
+        -- Pages
+        local setupPage = makePage("setup")
+        local farmPage = makePage("farm")
+        local clearPage = makePage("clear")
+        local dirtPage = makePage("dirt")
+
+        -- Tab buttons
+        makeTabBtn("setup", "Setup")
+        makeTabBtn("farm", "Farm")
+        makeTabBtn("clear", "Clear")
+        makeTabBtn("dirt", "Dirt")
+
+        -- Setup page
+        addButton(setupPage, "Hubungkan ke Game (Scan getgc)", Color3.fromRGB(70, 120, 180), function()
             loadGameModules()
             local ok, err = findRefs(true)
             if ok then
@@ -792,7 +819,7 @@ local function buildGui()
                 statusLabel.Text = "Gagal: " .. tostring(err or "World tidak ketemu")
             end
         end)
-        addButton("Refresh Daftar Block", Color3.fromRGB(80, 90, 140), function()
+        addButton(setupPage, "Refresh Daftar Block", Color3.fromRGB(80, 90, 140), function()
             loadGameModules()
             if not Refs.Inv then findRefs(false) end
             local ids = placeableIds()
@@ -804,14 +831,25 @@ local function buildGui()
             State.SelectedId = ids[1]; Dirt.BlockId = ids[1]
             statusLabel.Text = "Block: " .. #labels .. " item"
         end)
+        addButton(setupPage, "Set Grid 5x5 (tengah = karakter)", Color3.fromRGB(80, 130, 80), function()
+            State.Offsets = {}
+            for dx = -2, 2 do
+                for dy = -2, 2 do State.Offsets[dx .. "," .. dy] = true end
+            end
+            statusLabel.Text = "Grid 5x5 aktif"
+        end)
+        addButton(setupPage, "Clear Grid", Color3.fromRGB(140, 80, 80), function()
+            State.Offsets = {}
+            statusLabel.Text = "Grid dibersihkan"
+        end)
 
-        addLabel("— AUTO FARM —")
-        FarmBlockDD = addDropdown("Block Auto Farm", { "(refresh dulu)" }, function(opt)
+        -- Farm page
+        FarmBlockDD = addDropdown(farmPage, "Block Auto Farm", { "(refresh dulu)" }, function(opt)
             local id = tonumber(string.match(opt or "", "%[(%d+)%]"))
             if id then State.SelectedId = id end
         end)
-        addDropdown("Mode", { "Place + Break", "Place saja", "Break saja" }, function(opt) State.Mode = opt end)
-        addToggle("Auto Farm", false, function(v)
+        addDropdown(farmPage, "Mode", { "Place + Break", "Place saja", "Break saja" }, function(opt) State.Mode = opt end)
+        addToggle(farmPage, "Auto Farm", false, function(v)
             State.Running = v
             if v and not Refs.World then findRefs(false) end
             if v and not State.SelectedId then
@@ -819,40 +857,35 @@ local function buildGui()
                 State.Running = false
             end
         end)
-        addSlider("Jeda Place (ms)", 140, 600, State.PlaceMs, function(v) State.PlaceMs = v end)
-        addSlider("Jeda Break (ms)", 200, 600, State.BreakMs, function(v) State.BreakMs = v end)
-        addToggle("Auto Collect", true, function(v) State.AutoCollect = v end)
-        addButton("Set Grid 5x5 (tengah = karakter)", Color3.fromRGB(80, 130, 80), function()
-            State.Offsets = {}
-            for dx = -2, 2 do
-                for dy = -2, 2 do State.Offsets[dx .. "," .. dy] = true end
-            end
-            statusLabel.Text = "Grid 5x5 aktif"
+        addSlider(farmPage, "Jeda Place (ms)", 140, 600, State.PlaceMs, function(v) State.PlaceMs = v end)
+        addSlider(farmPage, "Jeda Break (ms)", 200, 600, State.BreakMs, function(v) State.BreakMs = v end)
+        addToggle(farmPage, "Auto Collect", true, function(v) State.AutoCollect = v end)
+
+        -- Clear page
+        addToggle(clearPage, "Clear World", false, function(v)
+            Clear.Running = v
+            if v and not Refs.World then findRefs(false) end
         end)
-        addButton("Clear Grid", Color3.fromRGB(140, 80, 80), function()
+        addToggle(clearPage, "Ikut pecah background", true, function(v) Clear.IncludeBg = v end)
+        addSlider(clearPage, "Radius Clear (tile)", 4, 20, Clear.Radius, function(v) Clear.Radius = v end)
+        addButton(clearPage, "Clear Grid", Color3.fromRGB(140, 80, 80), function()
             State.Offsets = {}
             statusLabel.Text = "Grid dibersihkan"
         end)
 
-        addLabel("— AUTO CLEAR WORLD —")
-        addToggle("Clear World", false, function(v)
-            Clear.Running = v
-            if v and not Refs.World then findRefs(false) end
-        end)
-        addToggle("Ikut pecah background", true, function(v) Clear.IncludeBg = v end)
-        addSlider("Radius Clear (tile)", 4, 20, Clear.Radius, function(v) Clear.Radius = v end)
-
-        addLabel("— AUTO DIRT FARM —")
-        DirtBlockDD = addDropdown("Block Dirt Farm", { "(refresh dulu)" }, function(opt)
+        -- Dirt page
+        DirtBlockDD = addDropdown(dirtPage, "Block Dirt Farm", { "(refresh dulu)" }, function(opt)
             local id = tonumber(string.match(opt or "", "%[(%d+)%]"))
             if id then Dirt.BlockId = id end
         end)
-        addSlider("Jumlah Baris", 1, 15, Dirt.RowCount, function(v) Dirt.RowCount = v end)
-        addSlider("Jarak Antar Baris", 2, 4, Dirt.RowGap, function(v) Dirt.RowGap = v end)
-        addToggle("Bangun Dirt Farm", false, function(v)
+        addSlider(dirtPage, "Jumlah Baris", 1, 15, Dirt.RowCount, function(v) Dirt.RowCount = v end)
+        addSlider(dirtPage, "Jarak Antar Baris", 2, 4, Dirt.RowGap, function(v) Dirt.RowGap = v end)
+        addToggle(dirtPage, "Bangun Dirt Farm", false, function(v)
             Dirt.Running = v
             if v and not Refs.World then findRefs(false) end
         end)
+
+        selectTab("setup")
 
         task.spawn(function()
             while alive() and statusLabel and statusLabel.Parent do
