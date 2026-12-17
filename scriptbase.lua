@@ -1,7 +1,7 @@
 --[[
     GrowBlox Standalone — Compact Tab GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Tab-based (no scroll bug), 300x320, drag, minimize, close
+    Fix: tab-based (no scroll), auto-scan ItemDB & slots, minimize/close, draggable
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -9,7 +9,6 @@ for _, key in ipairs({ "__GrowBloxNative" }) do
     if G[key] and G[key].Cleanup then pcall(G[key].Cleanup) end
     G[key] = nil
 end
-
 local Session = {}
 G.__GrowBloxNative = Session
 local function alive() return G.__GrowBloxNative == Session end
@@ -42,15 +41,15 @@ local function loadGameModules()
         if Shared then
             if Shared:FindFirstChild("ItemDB") then
                 local ok1, res = pcall(require, Shared.ItemDB)
-                if ok1 then Refs.ItemDB = res end
+                if ok1 and type(res) == "table" then Refs.ItemDB = res end
             end
             if Shared:FindFirstChild("Inventory") then
                 local ok2, res = pcall(require, Shared.Inventory)
-                if ok2 then Refs.InventoryModule = res end
+                if ok2 and type(res) == "table" then Refs.InventoryModule = res end
             end
             if Shared:FindFirstChild("Net") then
                 local ok3, res = pcall(require, Shared.Net)
-                if ok3 then Refs.Net = res end
+                if ok3 and type(res) == "table" then Refs.Net = res end
             end
         end
         local wr = ReplicatedStorage:FindFirstChild("WorldRemotes")
@@ -84,9 +83,11 @@ local function isWorldTable(v)
     return type(v) == "table" and type(rawget(v, "fg")) == "table" and type(rawget(v, "bg")) == "table"
         and type(rawget(v, "w")) == "number" and type(rawget(v, "h")) == "number"
 end
+
 local function isInvTable(v)
     return type(v) == "table" and type(rawget(v, "slots")) == "table" and rawget(v, "capacity") ~= nil
 end
+
 local function isDropList(t)
     if type(t) ~= "table" or t == Refs.World then return false end
     local first = rawget(t, 1)
@@ -205,30 +206,41 @@ end
 
 local function itemName(id)
     local it = Refs.ItemDB and Refs.ItemDB[id]
-    return (it and it.name) or ("Item #" .. tostring(id))
+    if it and it.name then return it.name end
+    return "Item #" .. tostring(id)
 end
+
 local function invCount(id)
     if not Refs.Inv then return 0 end
     local ok, n = pcall(function() return Refs.Inv:count(id) end)
     return ok and n or 0
 end
+
 local function isPlaceable(id)
     local it = Refs.ItemDB and Refs.ItemDB[id]
-    if not it then return false end
+    if not it then return true end -- kalau ItemDB nggak kebaca, anggap semua bisa di-place
     if it.kind == "tool" or it.kind == "cloth" or it.kind == "clothes" or it.kind == "consumable" then return false end
     if it.lock or it.area then return false end
     return true
 end
+
+-- Baca slots langsung: id + n. Kalau ItemDB nggak ada, tetap kebaca
 local function placeableIds()
-    local ids = {}
-    if Refs.Inv then
-        for _, slot in ipairs(Refs.Inv.slots) do
-            if slot.id and (slot.n or 0) > 0 and isPlaceable(slot.id) then ids[#ids + 1] = slot.id end
+    local ids, seen = {}, {}
+    if Refs.Inv and type(Refs.Inv.slots) == "table" then
+        for _, slot in pairs(Refs.Inv.slots) do
+            if type(slot) == "table" and slot.id and (slot.n or 0) > 0 and isPlaceable(slot.id) then
+                if not seen[slot.id] then
+                    seen[slot.id] = true
+                    ids[#ids + 1] = slot.id
+                end
+            end
         end
     end
     table.sort(ids)
     return ids
 end
+
 local function tileAt(layer, x, y)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return nil end
@@ -236,6 +248,7 @@ local function tileAt(layer, x, y)
     local row = grid and grid[y]
     return row and (row[x] or 0) or nil
 end
+
 local function getPlayerTile()
     if Refs.State then
         local ok, s = pcall(Refs.State)
@@ -247,8 +260,8 @@ local function getPlayerTile()
     return nil
 end
 
-local HitCount = {}
-local PlacedAt = {}
+local HitCount, PlacedAt = {}, {}
+
 local function sendSetTile(layer, x, y, id)
     if Refs.SetTile then
         local ok = pcall(Refs.SetTile, layer, x, y, id, false, false)
@@ -266,6 +279,7 @@ local function sendSetTile(layer, x, y, id)
     end
     return false
 end
+
 local function canBreak(id)
     if id == 0 then return false end
     local it = Refs.ItemDB and Refs.ItemDB[id]
@@ -274,6 +288,7 @@ local function canBreak(id)
     local h = (it.kind == "seed") and 20 or it.hits
     return h == nil or h > 0
 end
+
 local function tryPlace(x, y)
     local sel = State.SelectedId
     if not sel then return nil end
@@ -294,6 +309,7 @@ local function tryPlace(x, y)
     State.LastAction = "Place " .. itemName(sel)
     return "place"
 end
+
 local function tryBreak(x, y, includeBg)
     if includeBg == nil then includeBg = true end
     local key = x .. "," .. y
@@ -499,16 +515,13 @@ local function dirtTick()
 end
 
 -- ============================================================
--- GUI TAB-BASED (no scroll)
+-- TAB GUI (no scroll)
 -- ============================================================
 local ScreenGui, Main, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
-local Pages = {}
-local TabBtns = {}
+local Pages, TabBtns = {}, {}
 
 local function selectTab(name)
-    for k, p in pairs(Pages) do
-        p.Visible = (k == name)
-    end
+    for k, p in pairs(Pages) do p.Visible = (k == name) end
     for k, b in pairs(TabBtns) do
         b.BackgroundColor3 = (k == name) and Color3.fromRGB(70, 120, 180) or Color3.fromRGB(40, 40, 56)
     end
@@ -559,7 +572,6 @@ local function buildGui()
         Main.Parent = ScreenGui
         local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = Main
 
-        -- Title
         local titleBar = Instance.new("Frame")
         titleBar.Size = UDim2.new(1, 0, 0, 32)
         titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
@@ -614,7 +626,6 @@ local function buildGui()
         makeDraggable(Main, titleBar)
         makeDraggable(MinFloat, MinFloat)
 
-        -- Status label
         statusLabel = Instance.new("TextLabel")
         statusLabel.Size = UDim2.new(1, -12, 0, 20)
         statusLabel.Position = UDim2.new(0, 6, 0, 36)
@@ -628,7 +639,6 @@ local function buildGui()
         statusLabel.Parent = Main
         local slc = Instance.new("UICorner"); slc.CornerRadius = UDim.new(0, 5); slc.Parent = statusLabel
 
-        -- Tab buttons bar (4 tab: Setup, Farm, Clear, Dirt)
         local tabBar = Instance.new("Frame")
         tabBar.Size = UDim2.new(1, -12, 0, 24)
         tabBar.Position = UDim2.new(0, 6, 0, 60)
@@ -639,7 +649,6 @@ local function buildGui()
         tabLayout.Padding = UDim.new(0, 4)
         tabLayout.Parent = tabBar
 
-        -- Content area (placeholder, each page fill)
         local content = Instance.new("Frame")
         content.Size = UDim2.new(1, -12, 1, -90)
         content.Position = UDim2.new(0, 6, 0, 86)
@@ -659,7 +668,7 @@ local function buildGui()
             return p
         end
 
-        local function makeTabBtn(name, text, cb)
+        local function makeTabBtn(name, text)
             local b = Instance.new("TextButton")
             b.Size = UDim2.new(0.25, -3, 1, 0)
             b.BackgroundColor3 = Color3.fromRGB(40, 40, 56)
@@ -667,17 +676,13 @@ local function buildGui()
             b.Font = Enum.Font.GothamBold; b.TextSize = 10; b.BorderSizePixel = 0
             b.Parent = tabBar
             local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
-            b.MouseButton1Click:Connect(function()
-                selectTab(name)
-                if cb then pcall(cb) end
-            end)
+            b.MouseButton1Click:Connect(function() selectTab(name) end)
             TabBtns[name] = b
         end
 
         local function addRow(parent, inst, height)
             inst.Size = UDim2.new(1, 0, 0, height or 28)
-            local n = #parent:GetChildren()
-            inst.LayoutOrder = n
+            inst.LayoutOrder = #parent:GetChildren()
             inst.Parent = parent
             return inst
         end
@@ -796,19 +801,16 @@ local function buildGui()
             return addRow(parent, f, 36)
         end
 
-        -- Pages
         local setupPage = makePage("setup")
         local farmPage = makePage("farm")
         local clearPage = makePage("clear")
         local dirtPage = makePage("dirt")
 
-        -- Tab buttons
         makeTabBtn("setup", "Setup")
         makeTabBtn("farm", "Farm")
         makeTabBtn("clear", "Clear")
         makeTabBtn("dirt", "Dirt")
 
-        -- Setup page
         addButton(setupPage, "Hubungkan ke Game (Scan getgc)", Color3.fromRGB(70, 120, 180), function()
             loadGameModules()
             local ok, err = findRefs(true)
@@ -823,7 +825,7 @@ local function buildGui()
             loadGameModules()
             if not Refs.Inv then findRefs(false) end
             local ids = placeableIds()
-            if #ids == 0 then statusLabel.Text = "Inventori kosong"; return end
+            if #ids == 0 then statusLabel.Text = "Slots kosong / Inv belum kebaca"; return end
             local labels = {}
             for _, id in ipairs(ids) do labels[#labels + 1] = string.format("%s [%d]", itemName(id), id) end
             if FarmBlockDD and FarmBlockDD.Refresh then FarmBlockDD.Refresh(labels) end
@@ -843,7 +845,6 @@ local function buildGui()
             statusLabel.Text = "Grid dibersihkan"
         end)
 
-        -- Farm page
         FarmBlockDD = addDropdown(farmPage, "Block Auto Farm", { "(refresh dulu)" }, function(opt)
             local id = tonumber(string.match(opt or "", "%[(%d+)%]"))
             if id then State.SelectedId = id end
@@ -861,19 +862,13 @@ local function buildGui()
         addSlider(farmPage, "Jeda Break (ms)", 200, 600, State.BreakMs, function(v) State.BreakMs = v end)
         addToggle(farmPage, "Auto Collect", true, function(v) State.AutoCollect = v end)
 
-        -- Clear page
         addToggle(clearPage, "Clear World", false, function(v)
             Clear.Running = v
             if v and not Refs.World then findRefs(false) end
         end)
         addToggle(clearPage, "Ikut pecah background", true, function(v) Clear.IncludeBg = v end)
         addSlider(clearPage, "Radius Clear (tile)", 4, 20, Clear.Radius, function(v) Clear.Radius = v end)
-        addButton(clearPage, "Clear Grid", Color3.fromRGB(140, 80, 80), function()
-            State.Offsets = {}
-            statusLabel.Text = "Grid dibersihkan"
-        end)
 
-        -- Dirt page
         DirtBlockDD = addDropdown(dirtPage, "Block Dirt Farm", { "(refresh dulu)" }, function(opt)
             local id = tonumber(string.match(opt or "", "%[(%d+)%]"))
             if id then Dirt.BlockId = id end
