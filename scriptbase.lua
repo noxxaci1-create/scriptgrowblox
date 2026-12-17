@@ -20,9 +20,6 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 
--- ============================================================
--- 1. STATE
--- ============================================================
 local State = {
     Running = false, Mode = "Place + Break",
     PlaceMs = 250, BreakMs = 220, AfterBreakMs = 300,
@@ -39,11 +36,8 @@ local Refs = {
     Ready = false,
 }
 
--- ============================================================
--- 2. AMBIL MODULE & REMOTE DENGAN AMAN
--- ============================================================
 local function loadGameModules()
-    local ok, err = pcall(function()
+    pcall(function()
         local Shared = ReplicatedStorage:FindFirstChild("Shared")
         if Shared then
             if Shared:FindFirstChild("ItemDB") then
@@ -65,14 +59,8 @@ local function loadGameModules()
             Refs.TakeDropRemote = wr:FindFirstChild("TakeDrop")
         end
     end)
-    if not ok then
-        warn("[GrowBlox] loadGameModules: " .. tostring(err))
-    end
 end
 
--- ============================================================
--- 3. REFS FINDERS (scan getgc)
--- ============================================================
 local getconsts = (debug and debug.getconstants) or getconstants
 
 local function isSetTileFn(fn)
@@ -80,13 +68,13 @@ local function isSetTileFn(fn)
     if islclosure and not islclosure(fn) then return false end
     local ok, consts = pcall(getconsts, fn)
     if not ok or type(consts) ~= "table" then return false end
-    local hasSend, hasPlaced, hasFlips = false, false, false
-    for _, c in pairs(consts) do
-        if c == "tile" or c == "SetTile" then hasSend = true
-        elseif c == "placedAt" then hasPlaced = true
-        elseif c == "flips" then hasFlips = true end
+    local a, b, c = false, false, false
+    for _, x in pairs(consts) do
+        if x == "tile" or x == "SetTile" then a = true
+        elseif x == "placedAt" then b = true
+        elseif x == "flips" then c = true end
     end
-    return hasSend and hasPlaced and hasFlips
+    return a and b and c
 end
 
 local function isPunchFn(fn)
@@ -94,12 +82,12 @@ local function isPunchFn(fn)
     if islclosure and not islclosure(fn) then return false end
     local ok, consts = pcall(getconsts, fn)
     if not ok or type(consts) ~= "table" then return false end
-    local hasVend, hasMark = false, false
-    for _, c in pairs(consts) do
-        if c == "Empty the Vending Machine first!" then hasVend = true
-        elseif c == "newCrack" or c == "HarvestProvider" then hasMark = true end
+    local a, b = false, false
+    for _, x in pairs(consts) do
+        if x == "Empty the Vending Machine first!" then a = true
+        elseif x == "newCrack" or x == "HarvestProvider" then b = true end
     end
-    return hasVend and hasMark
+    return a and b
 end
 
 local function isStateHolder(v)
@@ -162,12 +150,9 @@ local function findRefs(deep)
     end
 
     Refs.Ready = Refs.World ~= nil
-    return Refs.Ready, Refs.World == nil and "World tidak ketemu" or nil
+    return Refs.Ready, (Refs.World == nil) and "World tidak ketemu" or nil
 end
 
--- ============================================================
--- 4. ITEM & INVENTORY
--- ============================================================
 local function itemName(id)
     local it = Refs.ItemDB and Refs.ItemDB[id]
     return (it and it.name) or ("Item #" .. tostring(id))
@@ -191,18 +176,13 @@ local function placeableIds()
     local ids = {}
     if Refs.Inv then
         for _, slot in ipairs(Refs.Inv.slots) do
-            if slot.id and (slot.n or 0) > 0 and isPlaceable(slot.id) then
-                ids[#ids + 1] = slot.id
-            end
+            if slot.id and (slot.n or 0) > 0 and isPlaceable(slot.id) then ids[#ids + 1] = slot.id end
         end
     end
     table.sort(ids)
     return ids
 end
 
--- ============================================================
--- 5. WORLD & TILE
--- ============================================================
 local function tileAt(layer, x, y)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return nil end
@@ -222,9 +202,6 @@ local function getPlayerTile()
     return nil
 end
 
--- ============================================================
--- 6. PLACE & BREAK
--- ============================================================
 local HitCount = {}
 local PlacedAt = {}
 
@@ -326,9 +303,6 @@ local function tryBreak(x, y, includeBg)
     return "hit"
 end
 
--- ============================================================
--- 7. AUTO COLLECT
--- ============================================================
 local function takeDrop(d)
     if type(d) ~= "table" then return false end
     local worldTake = Refs.World and rawget(Refs.World, "takeDrop")
@@ -397,9 +371,6 @@ local function collectTick()
     end
 end
 
--- ============================================================
--- 8. LOOPS
--- ============================================================
 local MAX_HITS = 20
 
 local function farmTick()
@@ -502,9 +473,6 @@ local function dirtTick()
     Dirt.Running = false
 end
 
--- ============================================================
--- 9. GUI DULU (dijamin muncul sebelum scan)
--- ============================================================
 local ScreenGui, statusLabel, FarmBlockDD, DirtBlockDD, Main
 
 local function buildGui()
@@ -782,9 +750,6 @@ local function buildGui()
     return ok
 end
 
--- ============================================================
--- 10. RUN: GUI DULU, BARU SCAN
--- ============================================================
 if not buildGui() then
     task.spawn(function()
         task.wait(1)
