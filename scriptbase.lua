@@ -1,12 +1,9 @@
 --[[
-    GrowBlox Standalone — Native GUI (No external dependency)
+    GrowBlox Standalone — Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Patched: dropdown refresh, status label, scan limit 3000
+    Final fix: statusLabel di atas, semua pcall, fallback refs, GUI retry
 ]]
 
--- ============================================================
--- 0. SESSION & IDENTITY
--- ============================================================
 local G = (getgenv and getgenv()) or _G
 for _, key in ipairs({ "__GrowBloxNative" }) do
     if G[key] and G[key].Cleanup then pcall(G[key].Cleanup) end
@@ -29,9 +26,6 @@ local function exec(fn)
     return ok
 end
 
--- ============================================================
--- 1. SERVICES
--- ============================================================
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -48,9 +42,6 @@ local ItemDB = require(Shared.ItemDB)
 local InventoryModule = require(Shared.Inventory)
 local NetOk, Net = pcall(require, Shared.Net)
 
--- ============================================================
--- 2. STATE
--- ============================================================
 local State = {
     Running = false,
     Mode = "Place + Break",
@@ -85,9 +76,6 @@ local Dirt = {
     Status = "-",
 }
 
--- ============================================================
--- 3. REFS & FINDERS
--- ============================================================
 local getconsts = (debug and debug.getconstants) or getconstants
 
 local Refs = {
@@ -129,16 +117,15 @@ local function isStateHolder(v)
     return ok and type(s) == "table" and type(s.x) == "number" and type(s.y) == "number"
 end
 
--- Scan getgc dibatasi 3000 biar HP low-end nggak freeze
 local function findRefs()
     Refs.World, Refs.Inv, Refs.SetTile, Refs.State, Refs.Punch, Refs.Drops = nil, nil, nil, nil, nil, nil
     Refs.Ready = false
     if not getgc then return false, "getgc tidak ada" end
 
-    local gc = getgc(true)
-    if type(gc) ~= "table" then return false, "getgc gagal" end
+    local okGc, gc = pcall(getgc, true)
+    if not okGc or type(gc) ~= "table" then return false, "getgc gagal" end
 
-    local limit = math.min(#gc, 3000)
+    local limit = math.min(#gc, 5000)
     for i = 1, limit do
         local v = gc[i]
         local tv = type(v)
@@ -187,9 +174,6 @@ local function findRefs()
     return Refs.Ready
 end
 
--- ============================================================
--- 4. ITEM & INVENTORY
--- ============================================================
 local function itemName(id)
     local it = ItemDB[id]
     return (it and it.name) or ("Item #" .. tostring(id))
@@ -222,9 +206,6 @@ local function placeableIds()
     return ids
 end
 
--- ============================================================
--- 5. WORLD & TILE
--- ============================================================
 local function tileAt(layer, x, y)
     local w = Refs.World
     if not w or x < 0 or y < 0 or x >= w.w or y >= w.h then return nil end
@@ -244,17 +225,13 @@ local function getPlayerTile()
     return nil
 end
 
--- ============================================================
--- 6. PLACE & BREAK
--- ============================================================
 local HitCount = {}
 local PlacedAt = {}
 
 local function sendSetTile(layer, x, y, id)
     if Refs.SetTile then
-        local ok, err = pcall(Refs.SetTile, layer, x, y, id, false, false)
+        local ok = pcall(Refs.SetTile, layer, x, y, id, false, false)
         if ok then return true end
-        warn("[GrowBlox] setTile gagal: " .. tostring(err))
     end
     if NetOk and type(Net) == "table" and type(Net.tile) == "table" then
         local ok = pcall(Net.tile.send, {
@@ -352,9 +329,6 @@ local function tryBreak(x, y, includeBg)
     return "hit"
 end
 
--- ============================================================
--- 7. AUTO COLLECT
--- ============================================================
 local function takeDrop(d)
     if type(d) ~= "table" then return false end
     local worldTake = Refs.World and rawget(Refs.World, "takeDrop")
@@ -428,9 +402,6 @@ local function collectTick()
     end
 end
 
--- ============================================================
--- 8. AUTO FARM LOOP
--- ============================================================
 local MAX_HITS = 20
 
 local function farmTick()
@@ -484,9 +455,6 @@ local function farmTick()
     State.Cycles += 1
 end
 
--- ============================================================
--- 9. AUTO CLEAR WORLD LOOP
--- ============================================================
 local function clearTick()
     if not Clear.Running then return end
     local w = Refs.World
@@ -519,17 +487,10 @@ local function clearTick()
     Clear.Running = false
 end
 
--- ============================================================
--- 10. AUTO DIRT FARM LOOP
--- ============================================================
 local function dirtTick()
     if not Dirt.Running then return end
     local sel = Dirt.BlockId
-    if not sel then
-        Dirt.Status = "Pilih block dulu"
-        Dirt.Running = false
-        return
-    end
+    if not sel then Dirt.Status = "Pilih block dulu"; Dirt.Running = false; return end
     local ptx, pty = getPlayerTile()
     if not ptx then return end
 
@@ -539,11 +500,7 @@ local function dirtTick()
         local y = pty - 1 - row * Dirt.RowGap
         for x = ptx - 4, ptx + 4 do
             if not Dirt.Running then break end
-            if invCount(sel) <= 0 then
-                Dirt.Status = "Block habis"
-                Dirt.Running = false
-                break
-            end
+            if invCount(sel) <= 0 then Dirt.Status = "Block habis"; Dirt.Running = false; break end
             local fg = tileAt("fg", x, y)
             if fg == 0 then
                 sendSetTile("fg", x, y, sel)
@@ -559,9 +516,6 @@ local function dirtTick()
     Dirt.Running = false
 end
 
--- ============================================================
--- 11. HEARTBEAT + LOOP
--- ============================================================
 local HBConn = RunService.Heartbeat:Connect(function()
     if alive() then pcall(collectTick) end
 end)
@@ -575,9 +529,6 @@ task.spawn(function()
     end
 end)
 
--- ============================================================
--- 12. NATIVE GUI (Instance.new — tanpa WindUI)
--- ============================================================
 local function makeGui()
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "GrowBloxNative"
@@ -604,9 +555,7 @@ local function makeGui()
     titleBar.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
     titleBar.BorderSizePixel = 0
     titleBar.Parent = Main
-    local tc = Instance.new("UICorner")
-    tc.CornerRadius = UDim.new(0, 10)
-    tc.Parent = titleBar
+    local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(0, 10); tc.Parent = titleBar
 
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, -40, 1, 0)
@@ -629,9 +578,7 @@ local function makeGui()
     closeBtn.TextSize = 14
     closeBtn.BorderSizePixel = 0
     closeBtn.Parent = titleBar
-    local cc = Instance.new("UICorner")
-    cc.CornerRadius = UDim.new(0, 6)
-    cc.Parent = closeBtn
+    local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 6); cc.Parent = closeBtn
     closeBtn.MouseButton1Click:Connect(function()
         Session.Cleanup()
         ScreenGui:Destroy()
@@ -791,7 +738,6 @@ local function makeGui()
         return addRow(f, 40)
     end
 
-    -- DROPDOWN PATCH: punya f.Refresh
     local function addDropdown(text, values, cb)
         local f = Instance.new("Frame")
         f.BackgroundColor3 = Color3.fromRGB(32, 32, 46)
@@ -841,7 +787,9 @@ local function makeGui()
 
     -- ===== BUILD UI =====
     local FarmBlockDD, DirtBlockDD
-    local statusLabel
+
+    -- statusLabel dibuat PERTAMA supaya semua callback bisa akses
+    local statusLabel = addLabel("Idle", Color3.fromRGB(180, 180, 200))
 
     addLabel("— SETUP —")
 
@@ -924,7 +872,6 @@ local function makeGui()
     end)
 
     addLabel("— STATUS —")
-    statusLabel = addLabel("Idle", Color3.fromRGB(180, 180, 200))
     task.spawn(function()
         while alive() and statusLabel.Parent do
             task.wait(0.5)
@@ -942,23 +889,20 @@ local function makeGui()
     return ScreenGui
 end
 
--- Coba bikin GUI — kalau gagal karena PlayerGui belum siap, tunggu
 local okGui, errGui = pcall(makeGui)
 if not okGui then
-    warn("[GrowBlox] GUI gagal dibuat: " .. tostring(errGui))
+    warn("[GrowBlox] GUI gagal: " .. tostring(errGui))
     task.spawn(function()
         task.wait(2)
         pcall(makeGui)
     end)
 end
 
--- Auto scan refs di awal (di-thread terpisah biar UI tetap muncul)
 task.spawn(function()
     task.wait(0.5)
     if alive() then pcall(findRefs) end
 end)
 
--- Cleanup
 Session.Cleanup = function()
     State.Running = false
     Clear.Running = false
