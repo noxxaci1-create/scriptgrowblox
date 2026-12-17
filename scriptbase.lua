@@ -1,7 +1,7 @@
 --[[
     GrowBlox Standalone — Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Fix: scan getgc luas + fallback getconnections, tombol minimize (-) & close (X)
+    Fix: scan via getconnections (cepat) + getgc fallback, minimize/close, scroll manual
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -62,7 +62,6 @@ local function loadGameModules()
 end
 
 local getconsts = (debug and debug.getconstants) or getconstants
-local getups = (debug and debug.getupvalues) or getupvalues
 
 local function getUpvalues(fn)
     if debug and debug.getupvalues then
@@ -136,48 +135,12 @@ local function isStateHolder(v)
     return ok and type(s) == "table" and type(s.x) == "number" and type(s.y) == "number"
 end
 
--- Scan cepat lewat getconnections (upvalue fungsi game) + getgc penuh
+-- Scan via getconnections dulu (cepat), getgc cadangan
 local function findRefs(deep)
-    if not Refs.World then
-        local okGc, gc = pcall(getgc, true)
-        if okGc and type(gc) == "table" then
-            local lim = deep and #gc or math.min(#gc, 25000)
-            for i = 1, lim do
-                local v = gc[i]
-                if type(v) == "table" then
-                    if not Refs.World and isWorldTable(v) then Refs.World = v end
-                    if not Refs.Inv and isInvTable(v) then Refs.Inv = v end
-                    if not Refs.Drops and isDropList(v) then Refs.Drops = v end
-                    if not Refs.State then
-                        local ok, isS = pcall(isStateHolder, v)
-                        if ok and isS then Refs.State = rawget(v, "state") end
-                    end
-                    if Refs.World and Refs.Inv and Refs.Drops and Refs.State then break end
-                elseif type(v) == "function" and (not Refs.SetTile or not Refs.Punch) then
-                    if not Refs.SetTile and isSetTileFn(v) then Refs.SetTile = v
-                    elseif not Refs.Punch and isPunchFn(v) then Refs.Punch = v end
-                end
-            end
-        end
-    end
+    if not getgc then return false, "getgc tidak ada" end
 
-    -- Fallback 1: upvalue fungsi World.dropList / dropTaken
-    if not Refs.Drops and Refs.World then
-        local dl = rawget(Refs.World, "dropList")
-        if type(dl) == "function" then
-            local ok, list = pcall(dl)
-            if ok and isDropList(list) then Refs.Drops = list end
-        end
-        local wd = rawget(Refs.World, "dropTaken")
-        if type(wd) == "function" then
-            for _, u in pairs(getUpvalues(wd)) do
-                if not Refs.Drops and isDropList(u) then Refs.Drops = u end
-            end
-        end
-    end
-
-    -- Fallback 2: upvalue fungsi RenderStepped / Heartbeat (tanpa getgc)
-    if (not Refs.Inv or not Refs.World) and getconnections then
+    -- 1) Cari World & Inv lewat upvalue fungsi yang connected ke RunService
+    if (not Refs.World or not Refs.Inv) and getconnections then
         local queue, seen, n = {}, {}, 0
         for _, name in ipairs({ "RenderStepped", "Heartbeat", "Stepped" }) do
             local okS, sig = pcall(function() return RunService[name] end)
@@ -192,7 +155,7 @@ local function findRefs(deep)
             end
         end
         local i = 1
-        while i <= #queue and n < 600 and not (Refs.World and Refs.Inv) do
+        while i <= #queue and n < 500 and not (Refs.World and Refs.Inv) do
             local fn = queue[i]; i += 1
             if not seen[fn] then
                 seen[fn] = true; n += 1
@@ -201,10 +164,68 @@ local function findRefs(deep)
                     if tu == "table" then
                         if not Refs.World and isWorldTable(u) then Refs.World = u end
                         if not Refs.Inv and isInvTable(u) then Refs.Inv = u end
+                        if not Refs.Drops and isDropList(u) then Refs.Drops = u end
                     elseif tu == "function" and not seen[u] then
                         queue[#queue + 1] = u
                     end
                 end
+            end
+        end
+    end
+
+    -- 2) Fallback getgc penuh
+    if not (Refs.World and Refs.Inv) then
+        local okGc, gc = pcall(getgc, true)
+        if okGc and type(gc) == "table" then
+            local lim = deep and #gc or math.min(#gc, 25000)
+            for i = 1, lim do
+                local v = gc[i]
+                local tv = type(v)
+                if tv == "table" then
+                    if not Refs.World and isWorldTable(v) then Refs.World = v end
+                    if not Refs.Inv and isInvTable(v) then Refs.Inv = v end
+                    if not Refs.Drops and isDropList(v) then Refs.Drops = v end
+                    if not Refs.State then
+                        local ok, isS = pcall(isStateHolder, v)
+                        if ok and isS then Refs.State = rawget(v, "state") end
+                    end
+                    if Refs.World and Refs.Inv and Refs.Drops and Refs.State then break end
+                elseif tv == "function" and (not Refs.SetTile or not Refs.Punch) then
+                    if not Refs.SetTile and isSetTileFn(v) then Refs.SetTile = v
+                    elseif not Refs.Punch and isPunchFn(v) then Refs.Punch = v end
+                end
+            end
+        end
+    end
+
+    -- 3) Cari Drops dari World.dropList / dropTaken kalau belum
+    if not Refs.Drops and Refs.World then
+        local dl = rawget(Refs.World, "dropList")
+        if type(dl) == "function" then
+            local ok, list = pcall(dl)
+            if ok and isDropList(list) then Refs.Drops = list end
+        end
+        local wd = rawget(Refs.World, "dropTaken")
+        if type(wd) == "function" then
+            for _, u in pairs(getUpvalues(wd)) do
+                if not Refs.Drops and isDropList(u) then Refs.Drops = u end
+            end
+        end
+    end
+
+    -- 4) Scan getgc khusus State & Punch kalau belum
+    if not Refs.State or not Refs.Punch then
+        local okGc, gc = pcall(getgc, true)
+        if okGc and type(gc) == "table" then
+            for i = 1, #gc do
+                local v = gc[i]
+                if type(v) == "table" and not Refs.State then
+                    local ok, isS = pcall(isStateHolder, v)
+                    if ok and isS then Refs.State = rawget(v, "state") end
+                elseif type(v) == "function" and not Refs.Punch and isPunchFn(v) then
+                    Refs.Punch = v
+                end
+                if Refs.State and Refs.Punch then break end
             end
         end
     end
@@ -520,9 +541,9 @@ local function dirtTick()
 end
 
 -- ============================================================
--- GUI: bisa minimize jadi tombol kecil, bisa close
+-- GUI
 -- ============================================================
-local ScreenGui, Main, MinBtn, statusLabel, FarmBlockDD, DirtBlockDD
+local ScreenGui, Main, MinFloat, statusLabel, FarmBlockDD, DirtBlockDD
 
 local function buildGui()
     local ok, err = pcall(function()
@@ -559,8 +580,7 @@ local function buildGui()
         title.TextXAlignment = Enum.TextXAlignment.Left
         title.Font = Enum.Font.GothamBold; title.TextSize = 15; title.Parent = titleBar
 
-        -- Tombol minimize (-)
-        MinBtn = Instance.new("TextButton")
+        local MinBtn = Instance.new("TextButton")
         MinBtn.Size = UDim2.new(0, 28, 0, 28); MinBtn.Position = UDim2.new(1, -66, 0, 5)
         MinBtn.BackgroundColor3 = Color3.fromRGB(60, 100, 160)
         MinBtn.Text = "—"; MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -568,7 +588,6 @@ local function buildGui()
         MinBtn.Parent = titleBar
         local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = MinBtn
 
-        -- Tombol close (X)
         local closeBtn = Instance.new("TextButton")
         closeBtn.Size = UDim2.new(0, 28, 0, 28); closeBtn.Position = UDim2.new(1, -34, 0, 5)
         closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
@@ -581,9 +600,7 @@ local function buildGui()
             ScreenGui:Destroy()
         end)
 
-        -- Bola kecil saat minimize
-        local MinFloat = Instance.new("TextButton")
-        MinFloat.Name = "MinFloat"
+        MinFloat = Instance.new("TextButton")
         MinFloat.Size = UDim2.new(0, 52, 0, 52)
         MinFloat.Position = UDim2.new(0, 16, 0.5, -26)
         MinFloat.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
@@ -599,17 +616,31 @@ local function buildGui()
         local mfc = Instance.new("UICorner"); mfc.CornerRadius = UDim.new(1, 0); mfc.Parent = MinFloat
 
         MinBtn.MouseButton1Click:Connect(function()
-            Main.Visible = false
-            MinFloat.Visible = true
+            Main.Visible = false; MinFloat.Visible = true
         end)
         MinFloat.MouseButton1Click:Connect(function()
-            Main.Visible = true
-            MinFloat.Visible = false
+            Main.Visible = true; MinFloat.Visible = false
         end)
 
+        -- Status di bawah title bar, bukan di dalam scroll
+        statusLabel = Instance.new("TextLabel")
+        statusLabel.Size = UDim2.new(1, -16, 0, 24)
+        statusLabel.Position = UDim2.new(0, 8, 0, 42)
+        statusLabel.BackgroundColor3 = Color3.fromRGB(26, 26, 38)
+        statusLabel.BorderSizePixel = 0
+        statusLabel.Text = "Idle — menunggu refs..."
+        statusLabel.TextColor3 = Color3.fromRGB(200, 200, 220)
+        statusLabel.Font = Enum.Font.Gotham
+        statusLabel.TextSize = 11
+        statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+        statusLabel.Parent = Main
+        local slc = Instance.new("UICorner"); slc.CornerRadius = UDim.new(0, 6); slc.Parent = statusLabel
+
         local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, -16, 1, -46); scroll.Position = UDim2.new(0, 8, 0, 42)
-        scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0
+        scroll.Size = UDim2.new(1, -16, 1, -74)
+        scroll.Position = UDim2.new(0, 8, 0, 70)
+        scroll.BackgroundTransparency = 1
+        scroll.BorderSizePixel = 0
         scroll.ScrollBarThickness = 5
         scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
         scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -744,8 +775,6 @@ local function buildGui()
             return addRow(f, 44)
         end
 
-        statusLabel = addLabel("Idle — menunggu refs...", Color3.fromRGB(180, 180, 200))
-
         addLabel("— SETUP —")
         addButton("Hubungkan ke Game (Scan getgc)", Color3.fromRGB(70, 120, 180), function()
             loadGameModules()
@@ -819,18 +848,18 @@ local function buildGui()
             if v and not Refs.World then findRefs(false) end
         end)
 
-        addLabel("— STATUS —")
         task.spawn(function()
             while alive() and statusLabel and statusLabel.Parent do
                 task.wait(0.5)
-                local parts = {}
-                if State.Running then parts[#parts + 1] = "Farm ON" end
-                if Clear.Running then parts[#parts + 1] = "Clear ON" end
-                if Dirt.Running then parts[#parts + 1] = "Dirt ON" end
-                if #parts == 0 then parts[#parts + 1] = "Idle" end
-                parts[#parts + 1] = "| P:" .. State.Placed .. " B:" .. State.Broken .. " C:" .. State.Collected
-                parts[#parts + 1] = State.LastAction
-                statusLabel.Text = table.concat(parts, " ")
+                if statusLabel.Text:sub(1, 7) ~= "Idle" and statusLabel.Text:sub(1, 9) ~= "Terhubung" and statusLabel.Text:sub(1, 5) ~= "Gagal" then
+                    local parts = {}
+                    if State.Running then parts[#parts + 1] = "Farm ON" end
+                    if Clear.Running then parts[#parts + 1] = "Clear ON" end
+                    if Dirt.Running then parts[#parts + 1] = "Dirt ON" end
+                    if #parts == 0 then parts[#parts + 1] = "Idle" end
+                    parts[#parts + 1] = "P:" .. State.Placed .. " B:" .. State.Broken .. " C:" .. State.Collected
+                    statusLabel.Text = table.concat(parts, " ")
+                end
             end
         end)
     end)
