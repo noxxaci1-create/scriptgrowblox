@@ -1,7 +1,6 @@
 --[[
     GrowBlox Standalone — Native GUI
     Delta Executor | Auto Farm, Auto Clear, Auto Dirt, Auto Place & Break
-    Fix: GUI dibuat SEBELUM require/scan, semua akses game dibungkus pcall
 ]]
 
 local G = (getgenv and getgenv()) or _G
@@ -101,10 +100,8 @@ local function findRefs(deep)
     Refs.World, Refs.Inv, Refs.SetTile, Refs.State, Refs.Punch, Refs.Drops = nil, nil, nil, nil, nil, nil
     Refs.Ready = false
     if not getgc then return false, "getgc tidak ada" end
-
     local okGc, gc = pcall(getgc, true)
     if not okGc or type(gc) ~= "table" then return false, "getgc gagal" end
-
     local limit = math.min(#gc, deep and 10000 or 5000)
     for i = 1, limit do
         local v = gc[i]
@@ -140,7 +137,6 @@ local function findRefs(deep)
         end
         if Refs.World and Refs.Inv and Refs.SetTile and Refs.State and Refs.Punch then break end
     end
-
     if not Refs.Drops and Refs.World then
         local dl = rawget(Refs.World, "dropList")
         if type(dl) == "function" then
@@ -148,7 +144,6 @@ local function findRefs(deep)
             if ok and type(list) == "table" then Refs.Drops = list end
         end
     end
-
     Refs.Ready = Refs.World ~= nil
     return Refs.Ready, (Refs.World == nil) and "World tidak ketemu" or nil
 end
@@ -243,7 +238,6 @@ local function tryPlace(x, y)
     local cur = (layer == "bg") and bg or fg
     if not (cur == 0 and (layer == "bg" or fg == 0)) then return nil end
     if invCount(sel) <= 0 then return "habis" end
-
     sendSetTile(layer, x, y, sel)
     if Refs.Inv then pcall(function() Refs.Inv:remove(sel, 1) end) end
     local key = x .. "," .. y
@@ -264,14 +258,12 @@ local function tryBreak(x, y, includeBg)
     if fg ~= 0 then layer, id = "fg", fg
     elseif includeBg and bg ~= 0 then layer, id = "bg", bg end
     if not layer or not canBreak(id) then return nil end
-
     local t = PlacedAt[key]
     if t then
         local age = os.clock() - t
         if age < 0.32 then task.wait(0.32 - age) end
         PlacedAt[key] = nil
     end
-
     if Refs.Punch then
         local ok = pcall(Refs.Punch, x, y, nil, nil)
         if not ok then State.LastAction = "Error pukul"; return nil end
@@ -283,7 +275,6 @@ local function tryBreak(x, y, includeBg)
         State.LastAction = "Pukul " .. itemName(id) .. " (" .. x .. "," .. y .. ")"
         return "hit"
     end
-
     local hc = HitCount[key]
     if not hc or hc.id ~= id or hc.layer ~= layer then
         hc = { id = id, layer = layer, n = 0 }
@@ -309,30 +300,23 @@ local function takeDrop(d)
     if type(worldTake) ~= "function" and not Refs.TakeDropRemote then return false end
     if d.taking or d.pending or d.display or (d.n or 0) <= 0 then return false end
     if d.armed == false and d.id ~= 112 then return false end
-
     local amount = d.n
     if d.id ~= 112 and Refs.Inv then
         local okr, room = pcall(function() return Refs.Inv:room(d.id) end)
         if okr and type(room) == "number" then amount = math.min(amount, room) end
     end
     if amount <= 0 then return false end
-
     d.taking = true
     if typeof(d.frame) == "Instance" then pcall(function() d.frame.Visible = false end) end
     local ok, taken
-    if type(worldTake) == "function" then
-        ok, taken = pcall(worldTake, d.uid, amount)
-    else
-        ok, taken = pcall(Refs.TakeDropRemote.InvokeServer, Refs.TakeDropRemote, d.uid, amount)
-    end
+    if type(worldTake) == "function" then ok, taken = pcall(worldTake, d.uid, amount)
+    else ok, taken = pcall(Refs.TakeDropRemote.InvokeServer, Refs.TakeDropRemote, d.uid, amount) end
     d.taking = false
-
     if not (ok and type(taken) == "number" and taken > 0) then
         d.refused = os.clock()
         if typeof(d.frame) == "Instance" then pcall(function() d.frame.Visible = not d.culled end) end
         return false
     end
-
     if d.id ~= 112 and Refs.Inv then pcall(function() Refs.Inv:add(d.id, taken) end) end
     d.n = math.max(0, (d.n or 0) - taken)
     if d.n <= 0 then
@@ -354,7 +338,6 @@ local function collectTick()
     local now = os.clock()
     if now - lastCollect < 0.15 then return end
     lastCollect = now
-
     local list = Refs.Drops
     if not list then return end
     local ok, s = false, nil
@@ -377,7 +360,6 @@ local function farmTick()
     if not State.Running then return end
     local ptx, pty = getPlayerTile()
     if not ptx then return end
-
     local offsets = {}
     for key in pairs(State.Offsets) do
         local dx, dy = string.match(key, "^(-?%d+),(-?%d+)$")
@@ -388,7 +370,6 @@ local function farmTick()
         if a.dy ~= b.dy then return a.dy < b.dy end
         return a.dx < b.dx
     end)
-
     for _, o in ipairs(offsets) do
         if not State.Running then break end
         local tx, ty = ptx + o.dx, pty + o.dy
@@ -425,7 +406,6 @@ local function clearTick()
     if not w then return end
     local ptx, pty = getPlayerTile()
     if not ptx then return end
-
     for y = 0, w.h - 1 do
         if not Clear.Running then break end
         for x = 0, w.w - 1 do
@@ -479,7 +459,6 @@ local function buildGui()
     local ok, err = pcall(function()
         local pg = LocalPlayer:WaitForChild("PlayerGui", 5)
         if not pg then error("PlayerGui tidak ada") end
-
         ScreenGui = Instance.new("ScreenGui")
         ScreenGui.Name = "GrowBloxNative_" .. tostring(os.clock())
         ScreenGui.ResetOnSpawn = false
@@ -494,7 +473,6 @@ local function buildGui()
         Main.Active = true
         Main.Draggable = true
         Main.Parent = ScreenGui
-
         local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 10); corner.Parent = Main
 
         local titleBar = Instance.new("Frame")
